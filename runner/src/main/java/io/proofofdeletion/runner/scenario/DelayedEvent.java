@@ -26,9 +26,8 @@ class DelayedEvent implements Scenario {
                     "late " + run.markers().plant(user.index(), "late-subject"),
                     "second report " + run.markers().plant(user.index(), "late-body")));
             // Give the outbox time to hand them to Kafka, where they wait for the indexer.
-            Await.until("the events to reach Kafka", Duration.ofSeconds(20),
-                    () -> run.kafka().lag() >= run.deleted().size());
-            run.requireFelt(true, run.kafka().lag() + " events were waiting when the deletions were asked for");
+            boolean queued = Await.within(Duration.ofSeconds(20), () -> run.kafka().lag() >= run.deleted().size());
+            run.requireFelt(queued, run.kafka().lag() + " events were waiting when the deletions were asked for");
 
             run.deleteAll();
             run.awaitTerminal(Duration.ofSeconds(8));   // an engine that waits for consumers cannot finish yet

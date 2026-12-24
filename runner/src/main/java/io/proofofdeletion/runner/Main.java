@@ -85,6 +85,13 @@ public final class Main {
         try (var kafka = new KafkaControl(settings.kafka())) {
             var stack = new Stack(settings, kafka);
             stack.startStores();
+            // Ctrl-C skips the finally blocks of a run; no fault may outlive the runner that switched it on.
+            // (A runner killed outright leaves them until the next run; the watchdog arrives in release 0.2.)
+            var toxiproxy = new Toxiproxy(settings.toxiproxyUrl());
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                stack.unpause("indexer");
+                toxiproxy.reset();
+            }));
             var run = new Run(settings, stack, kafka);
             for (long s = seed; s < seed + seeds; s++) {
                 for (var scenario : chosen) {

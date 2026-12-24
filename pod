@@ -7,6 +7,8 @@
 #   ./pod run [options]           run scenarios here, without a server (./pod run --help)
 #   ./pod map [--model] [--send]  suggest which fields in the stores hold personal data
 #   ./pod leak                    ask the AI search about erased users and report what leaks
+#   ./pod test --app FILE         test an app of your own, described by a file (docs/connect.md)
+#   ./pod watch ... --app FILE    look, without changing anything, for erased users coming back
 #   ./pod down                    stop everything; the server keeps its accounts and results
 #   ./pod down --data             stop everything and delete the server's data too
 #
@@ -26,6 +28,13 @@ build() {
 
 runner() {
     [[ -f $root/runner/target/runner.jar && -f $root/sample-app/target/sample-app.jar ]] || build
+    # Results go to the repository, but a path in the arguments is relative to where the command was typed.
+    local from=$PWD argument arguments=()
+    for argument in "$@"; do
+        [[ $argument != /* && -f $from/$argument ]] && argument=$from/$argument
+        arguments+=("$argument")
+    done
+    set -- "${arguments[@]}"
     cd "$root"
     exec java -Dpod.repository="$root" -Dpod.jar="$root/runner/target/runner.jar" -jar runner/target/runner.jar "$@"
 }
@@ -58,7 +67,7 @@ case "${1:-}" in
         }
         echo "Server and web app: http://127.0.0.1:47080"
         ;;
-    agent | run | map | leak)
+    agent | run | map | leak | test | watch)
         runner "$@"
         ;;
     down)
@@ -71,7 +80,7 @@ case "${1:-}" in
         fi
         ;;
     *)
-        sed -n '2,13p' "$0" | cut -c3- >&2
+        sed -n '2,15p' "$0" | cut -c3- >&2
         exit 64
         ;;
 esac

@@ -16,7 +16,12 @@ import io.proofofdeletion.runner.Markers;
  */
 public class PostgresProbe implements Probe {
 
-    private static final String PUBLIC = "SELECT tablename FROM pg_tables WHERE schemaname = 'public'";
+    /** Every table that is not PostgreSQL's own, in whatever schema. */
+    private static final String ALL = """
+            SELECT CASE WHEN schemaname = 'public' THEN format('%I', tablename)
+                        ELSE format('%I.%I', schemaname, tablename) END
+              FROM pg_tables WHERE schemaname <> 'information_schema' AND schemaname NOT LIKE 'pg\\_%'""";
+    private static final String PUBLIC = "SELECT format('%I', tablename) FROM pg_tables WHERE schemaname = 'public'";
     private static final String WITH_VECTORS = """
             SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND udt_name = 'vector'""";
     private static final String DEAD_LETTERS = "dead_letter";
@@ -40,7 +45,7 @@ public class PostgresProbe implements Probe {
 
     public static PostgresProbe everything(String store, String url, String user, String password,
                                            SealedEvents sealed) {
-        return new PostgresProbe(store, url, user, password, PUBLIC, sealed);
+        return new PostgresProbe(store, url, user, password, ALL, sealed);
     }
 
     /** The ordinary tables: not those the two probes below read. */
@@ -73,7 +78,7 @@ public class PostgresProbe implements Probe {
                 try (var statement = connection.createStatement();
                      // An event waiting in a table may be sealed: its payload is opened and searched too.
                      var rows = statement.executeQuery(
-                             "SELECT t::text, to_jsonb(t) ->> 'payload' FROM \"" + table + "\" t")) {
+                             "SELECT t::text, to_jsonb(t) ->> 'payload' FROM " + table + " t")) {
                     while (rows.next()) {
                         String row = rows.getString(1);
                         Probe.file(found, markers, row + " " + opener.open(rows.getString(2)),

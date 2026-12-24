@@ -111,7 +111,10 @@ services:
     mem_limit: 128m
 
   indexer:
-    build: ../indexer
+    build:
+      context: ../indexer
+      additional_contexts:
+        guard: ../guard-python
     image: pod-indexer
     environment:
       DELETION_MODE: ${DELETION_MODE:-guarded}

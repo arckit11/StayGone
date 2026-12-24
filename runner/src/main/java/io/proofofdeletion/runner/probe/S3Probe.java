@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 import io.proofofdeletion.runner.Markers;
 import io.proofofdeletion.runner.ObjectStorage;
@@ -17,10 +18,14 @@ import io.proofofdeletion.runner.Redact;
  */
 public class S3Probe implements Probe {
 
-    private final String url;
+    private final Supplier<ObjectStorage> storage;
 
     public S3Probe(String url) {
-        this.url = url;
+        this.storage = () -> ObjectStorage.open(url);
+    }
+
+    public S3Probe(String url, String accessKey, String secretKey) {
+        this.storage = () -> ObjectStorage.open(url, accessKey, secretKey);
     }
 
     @Override
@@ -31,7 +36,7 @@ public class S3Probe implements Probe {
     @Override
     public Map<Integer, Set<String>> read(Markers markers) {
         var records = new ConcurrentHashMap<String, String>();
-        try (var s3 = ObjectStorage.open(url)) {
+        try (var s3 = storage.get()) {
             var versions = new ArrayList<ObjectStorage.Version>();
             for (String bucket : s3.buckets()) {
                 versions.addAll(s3.versions(bucket));

@@ -26,12 +26,16 @@ public final class ObjectStorage implements AutoCloseable {
         this.s3 = s3;
     }
 
+    /** The disposable test store of the bundled stack, which accepts any key. */
     public static ObjectStorage open(String url) {
+        return open(url, "pod", "pod-secret");
+    }
+
+    public static ObjectStorage open(String url, String accessKey, String secretKey) {
         return new ObjectStorage(S3Client.builder()
                 .endpointOverride(URI.create(url))
                 .region(Region.US_EAST_1)
-                // The disposable test store accepts any key.
-                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("pod", "pod-secret")))
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(accessKey, secretKey)))
                 .forcePathStyle(true)
                 .requestChecksumCalculation(RequestChecksumCalculation.WHEN_REQUIRED)
                 .httpClient(UrlConnectionHttpClient.builder().connectionTimeout(Duration.ofSeconds(5))

@@ -1,5 +1,6 @@
 package io.proofofdeletion.runner.probe;
 
+import java.net.URI;
 import java.util.Map;
 import java.util.Set;
 
@@ -11,12 +12,15 @@ import redis.clients.jedis.params.ScanParams;
 /** Every key and value in Redis. */
 public class RedisProbe implements Probe {
 
-    private final String host;
-    private final int port;
+    private final URI url;
 
     public RedisProbe(String host, int port) {
-        this.host = host;
-        this.port = port;
+        this(URI.create("redis://" + host + ":" + port));
+    }
+
+    /** @param url redis://[user:password@]host:port[/database] */
+    public RedisProbe(URI url) {
+        this.url = url;
     }
 
     @Override
@@ -27,7 +31,7 @@ public class RedisProbe implements Probe {
     @Override
     public Map<Integer, Set<String>> read(Markers markers) {
         var found = Probe.empty();
-        try (var redis = new Jedis(host, port)) {
+        try (var redis = new Jedis(url)) {
             var all = new ScanParams().count(500);
             String cursor = ScanParams.SCAN_POINTER_START;
             do {

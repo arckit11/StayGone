@@ -9,7 +9,7 @@ import io.proofofdeletion.sample.PodProperties;
 import io.proofofdeletion.sample.copies.Copies;
 import io.proofofdeletion.sample.copies.CopyStore;
 import io.proofofdeletion.sample.guard.Artifacts;
-import io.proofofdeletion.sample.guard.DeletionLedger;
+import io.proofofdeletion.sample.guard.Ledger;
 import io.proofofdeletion.sample.guard.LegalHolds;
 import io.proofofdeletion.sample.guard.SubjectKeys;
 import io.proofofdeletion.sample.outbox.Outbox;
@@ -28,7 +28,7 @@ public class DeletionSteps {
     private final Copies copies;
     private final AnswerCache cache;
     private final Artifacts artifacts;
-    private final DeletionLedger ledger;
+    private final Ledger ledger;
     private final SubjectKeys keys;
     private final LegalHolds holds;
     private final ConsumerProgress consumers;
@@ -36,7 +36,7 @@ public class DeletionSteps {
     private final List<Step> steps;
 
     DeletionSteps(JdbcClient jdbc, TransactionTemplate transaction, Outbox outbox, Copies copies, AnswerCache cache,
-                  Artifacts artifacts, DeletionLedger ledger, SubjectKeys keys, LegalHolds holds,
+                  Artifacts artifacts, Ledger ledger, SubjectKeys keys, LegalHolds holds,
                   ConsumerProgress consumers, PodProperties properties) {
         this.jdbc = jdbc;
         this.transaction = transaction;

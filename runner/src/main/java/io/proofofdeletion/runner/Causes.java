@@ -44,11 +44,13 @@ public final class Causes {
                     "After writing to the cache, check the ledger and remove the entry if the user is erased.");
             case 7 -> new Explanation("A dead letter written before the deletion was tried again and wrote the data "
                     + "back.", "Cancel a user's dead letters on deletion, and check the ledger when retrying one.");
-            case 8 -> new Explanation("Restoring a backup brought the rows back.",
+            case 8, 103 -> new Explanation("Restoring a backup brought the rows back.",
                     "Apply the deletion ledger to a restored database before it takes any traffic.");
             case 9 -> new Explanation("The embedding migration had read the data before the deletion and wrote its "
                     + "copy afterwards.", "Treat the migration as a writer: write, then check the ledger, and delete "
                     + "from the new collection too.");
+            case 102 -> new Explanation("A change sent while the user was being deleted wrote their data again.",
+                    "Refuse changes to a user once their deletion has begun, or delete again after the last writer.");
             default -> new Explanation("A write arrived after the deletion.",
                     "Keep a ledger of erased IDs, and refuse or undo late writes.");
         };

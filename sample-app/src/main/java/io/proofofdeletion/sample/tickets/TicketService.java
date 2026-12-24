@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import io.proofofdeletion.sample.PodProperties;
-import io.proofofdeletion.sample.guard.DeletionLedger;
+import io.proofofdeletion.sample.guard.Ledger;
 import io.proofofdeletion.sample.guard.SubjectKeys;
 import io.proofofdeletion.sample.outbox.Outbox;
 import org.springframework.http.HttpStatus;
@@ -21,12 +21,12 @@ public class TicketService {
     private final TransactionTemplate transaction;
     private final Outbox outbox;
     private final SubjectKeys keys;
-    private final DeletionLedger ledger;
+    private final Ledger ledger;
     private final JsonMapper json;
     private final PodProperties properties;
 
     TicketService(JdbcClient jdbc, TransactionTemplate transaction, Outbox outbox, SubjectKeys keys,
-                  DeletionLedger ledger, JsonMapper json, PodProperties properties) {
+                  Ledger ledger, JsonMapper json, PodProperties properties) {
         this.jdbc = jdbc;
         this.transaction = transaction;
         this.outbox = outbox;

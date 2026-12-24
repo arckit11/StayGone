@@ -43,7 +43,8 @@ class AppController {
     record NewRunner(String name) {
     }
 
-    record Runner(UUID id, String name, boolean registered, boolean online, Instant lastSeen, List<String> stores) {
+    record Runner(UUID id, String name, boolean registered, boolean online, Instant lastSeen, List<String> stores,
+                  List<Integer> scenarios) {
     }
 
     record Environment(UUID id, String name, String kind, List<Runner> runners, String lastRunState,
@@ -98,7 +99,7 @@ class AppController {
 
     private List<Runner> runners(UUID environment) {
         return jdbc.sql("""
-                        SELECT id, name, public_key IS NOT NULL, last_seen, stores FROM runner
+                        SELECT id, name, public_key IS NOT NULL, last_seen, stores, scenarios FROM runner
                          WHERE environment_id = ? ORDER BY created_at
                         """)
                 .param(environment).query((rs, row) -> runner(rs)).list();
@@ -109,7 +110,9 @@ class AppController {
         String stores = rs.getString(5);
         return new Runner(rs.getObject(1, UUID.class), rs.getString(2), rs.getBoolean(3),
                 seen != null && seen.isAfter(Instant.now().minus(ONLINE_WITHIN)), seen,
-                stores.isEmpty() ? List.of() : List.of(stores.split(",")));
+                stores.isEmpty() ? List.of() : List.of(stores.split(",")),
+                rs.getString(6).isEmpty() ? List.of()
+                        : java.util.Arrays.stream(rs.getString(6).split(",")).map(Integer::valueOf).toList());
     }
 
     @PostMapping("/apps")

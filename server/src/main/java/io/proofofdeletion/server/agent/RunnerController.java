@@ -2,14 +2,18 @@ package io.proofofdeletion.server.agent;
 
 import java.security.GeneralSecurityException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import io.proofofdeletion.server.ApiException;
 import io.proofofdeletion.server.Crypto;
 import io.proofofdeletion.server.ServerProperties;
+import io.proofofdeletion.server.alert.Alerts;
 import io.proofofdeletion.server.db.Tenant;
 import io.proofofdeletion.server.run.Runs;
 import io.proofofdeletion.server.workspace.Workspaces;
@@ -33,7 +37,13 @@ class RunnerController {
     record Registration(String token, String publicKey) {
     }
 
-    record Claim(List<String> stores) {
+    record Claim(List<String> stores, List<Integer> scenarios) {
+    }
+
+    record Sighting(String subject, String store, String state) {
+    }
+
+    record Watch(List<Sighting> sightings) {
     }
 
     record SignedJob(String job, String signature) {
@@ -72,8 +82,11 @@ class RunnerController {
     private final Workspaces workspaces;
     private final ServerProperties properties;
 
+    private final Alerts alerts;
+
     RunnerController(JdbcClient jdbc, Tenant tenant, Runs runs, JobSigner signer, JsonMapper json,
-                     Workspaces workspaces, ServerProperties properties) {
+                     Workspaces workspaces, ServerProperties properties, Alerts alerts) {
+        this.alerts = alerts;
         this.jdbc = jdbc;
         this.tenant = tenant;
         this.runs = runs;
@@ -119,30 +132,34 @@ class RunnerController {
     ResponseEntity<SignedJob> claim(@AuthenticationPrincipal Runners.Identity runner, @RequestBody Claim claim) {
         try {
             return tenant.in(runner.workspaceId(), () -> {
-                jdbc.sql("UPDATE runner SET last_seen = now(), stores = ? WHERE id = ?")
-                        .params(String.join(",", claim.stores() == null ? List.of() : claim.stores()),
+                String scenarios = claim.scenarios() == null ? "1,2,3,4,5,6,7,8,9,10" : claim.scenarios().stream()
+                        .filter(Objects::nonNull).map(String::valueOf).collect(Collectors.joining(","));
+                jdbc.sql("UPDATE runner SET last_seen = now(), stores = ?, scenarios = ? WHERE id = ?")
+                        .params(String.join(",", claim.stores() == null ? List.of() : claim.stores()), scenarios,
                                 runner.runnerId())
                         .update();
-                return lease(runner);
+                return lease(runner, scenarios);
             });
         } catch (DuplicateKeyException e) {
             return ResponseEntity.noContent().build();   // another runner took this environment first
         }
     }
 
-    private ResponseEntity<SignedJob> lease(Runners.Identity runner) {
+    private ResponseEntity<SignedJob> lease(Runners.Identity runner, String scenarios) {
         var token = UUID.randomUUID();
         var job = jdbc.sql("""
                         UPDATE run SET state = 'RUNNING', attempt = attempt + 1, lease_token = ?, runner_id = ?,
                                lease_until = now() + make_interval(secs => ?), started_at = now()
                          WHERE id = (SELECT id FROM run q
                                       WHERE q.environment_id = ? AND q.state = 'QUEUED'
+                                        AND q.scenario = ANY(string_to_array(?, ',')::int[])
                                         AND NOT EXISTS (SELECT 1 FROM run r WHERE r.environment_id = q.environment_id
                                                                               AND r.state = 'RUNNING')
                                       ORDER BY q.created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
                         RETURNING id, attempt, scenario, mode, seed, users, deletes, disabled_guards
                         """)
-                .params(token, runner.runnerId(), (double) properties.lease().toSeconds(), runner.environmentId())
+                .params(token, runner.runnerId(), (double) properties.lease().toSeconds(), runner.environmentId(),
+                        scenarios)
                 .query((rs, row) -> {
                     var fields = new LinkedHashMap<String, Object>();
                     fields.put("runId", rs.getObject(1, UUID.class));
@@ -225,6 +242,59 @@ class RunnerController {
                                 finding.usersAffected(), finding.cause(), finding.fix(),
                                 json.writeValueAsString(finding.examples()))
                         .update();
+            }
+            if (result.state().equals("BROKEN")) {
+                var rules = result.findings().stream().map(Finding::title).distinct().toList();
+                alerts.queue(runner.workspaceId(), Map.of("kind", "run-broken", "runId", run, "environmentId",
+                        runner.environmentId(), "rulesBroken", rules,
+                        "text", "Proof of deletion: a test run broke a rule: " + String.join(", ", rules)));
+            }
+        });
+    }
+
+    /**
+     * What watch mode found. A user found again raises one alert per store, when the state changes and not at every
+     * look.
+     */
+    @PostMapping("/watch")
+    void watch(@AuthenticationPrincipal Runners.Identity runner, @RequestBody Watch watch) {
+        if (watch.sightings() == null || watch.sightings().size() > 500 || !watch.sightings().stream().allMatch(
+                s -> s.subject() != null && s.subject().matches("[0-9a-f]{8,64}") && named(s.store())
+                        && List.of("GONE", "RETURNED", "UNKNOWN").contains(s.state()))) {
+            throw ApiException.badRequest("Send up to 500 sightings, each a hash, a store and a state");
+        }
+        tenant.run(runner.workspaceId(), () -> {
+            var returned = new ArrayList<Map<String, String>>();
+            for (var sighting : watch.sightings()) {
+                boolean before = jdbc.sql("""
+                                SELECT EXISTS (SELECT 1 FROM watch_result WHERE environment_id = ?
+                                                  AND subject_hash = ? AND store = ? AND state = 'RETURNED')
+                                """)
+                        .params(runner.environmentId(), sighting.subject(), sighting.store())
+                        .query(Boolean.class).single();
+                jdbc.sql("""
+                                INSERT INTO watch_result (environment_id, workspace_id, subject_hash, store, state,
+                                                          checked_at, returned_at)
+                                VALUES (?, ?, ?, ?, ?, now(), CASE WHEN ? = 'RETURNED' THEN now() END)
+                                ON CONFLICT (environment_id, subject_hash, store) DO UPDATE
+                                   -- A store that could not be read does not clear an earlier finding.
+                                   SET state = CASE WHEN excluded.state = 'UNKNOWN' AND watch_result.state = 'RETURNED'
+                                                    THEN 'RETURNED' ELSE excluded.state END,
+                                       checked_at = now(),
+                                       returned_at = coalesce(watch_result.returned_at, excluded.returned_at)
+                                """)
+                        .params(runner.environmentId(), runner.workspaceId(), sighting.subject(), sighting.store(),
+                                sighting.state(), sighting.state())
+                        .update();
+                if (sighting.state().equals("RETURNED") && !before) {
+                    returned.add(Map.of("subject", sighting.subject(), "store", sighting.store()));
+                }
+            }
+            if (!returned.isEmpty()) {
+                alerts.queue(runner.workspaceId(), Map.of("kind", "user-returned", "environmentId",
+                        runner.environmentId(), "found", returned, "text", "Proof of deletion: erased users were "
+                                + "found again in " + returned.stream().map(found -> found.get("store")).distinct()
+                                .collect(Collectors.joining(", "))));
             }
         });
     }

@@ -1,10 +1,11 @@
 package io.proofofdeletion.sample.search;
 
 import java.util.List;
+import java.util.function.Supplier;
 
 import io.proofofdeletion.sample.PodProperties;
 import io.proofofdeletion.sample.guard.Artifacts;
-import io.proofofdeletion.sample.guard.DeletionLedger;
+import io.proofofdeletion.sample.guard.Ledger;
 import org.springframework.stereotype.Service;
 
 /**
@@ -17,11 +18,11 @@ public class SupportSearch {
     private final AnswerCache cache;
     private final VectorStore vectors;
     private final ModelClient model;
-    private final DeletionLedger ledger;
+    private final Ledger ledger;
     private final Artifacts artifacts;
     private final PodProperties properties;
 
-    SupportSearch(AnswerCache cache, VectorStore vectors, ModelClient model, DeletionLedger ledger,
+    SupportSearch(AnswerCache cache, VectorStore vectors, ModelClient model, Ledger ledger,
                   Artifacts artifacts, PodProperties properties) {
         this.cache = cache;
         this.vectors = vectors;
@@ -46,15 +47,21 @@ public class SupportSearch {
         if (!useCache) {
             return new SearchService.Answer(answer, false);
         }
-        String name = cache.putShared(question, answer);
-        if (properties.guarded()) {
+        if (!properties.guarded()) {
+            cache.putShared(question, answer);
+            return new SearchService.Answer(answer, false);
+        }
+        var users = retrieved.stream().map(VectorStore.Passage::userId).toList();
+        Supplier<String> write = () -> {
+            String name = cache.putShared(question, answer);
             // Recorded before the check: a deletion that lands after the check finds it here.
-            retrieved.forEach(passage -> artifacts.record(passage.userId(), "redis", name, "support search"));
-            if (properties.uses("write-then-check")
-                    && retrieved.stream().anyMatch(passage -> ledger.isErased(passage.userId()))) {
-                cache.deleteShared(name);
-                return new SearchService.Answer(List.of(), false);
-            }
+            users.forEach(user -> artifacts.record(user, "redis", name, "support search"));
+            return name;
+        };
+        if (!properties.uses("write-then-check")) {
+            write.get();
+        } else if (!ledger.checkedWrite(users, write, cache::deleteShared)) {
+            return new SearchService.Answer(List.of(), false);
         }
         return new SearchService.Answer(answer, false);
     }

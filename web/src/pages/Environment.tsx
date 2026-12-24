@@ -3,6 +3,7 @@ import { post, type AppRecord, type Run, type Scenario, type Workspace } from ".
 import { useAction, useResource } from "../hooks";
 import { Problem, State, time } from "../ui";
 import { DataMap } from "./DataMap";
+import { WatchList } from "./WatchList";
 
 const GUARDS = [
   "ledger-filter",
@@ -23,6 +24,7 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
   const start = useAction();
   const [token, setToken] = useState<string>();
   const [mode, setMode] = useState("guarded");
+  const [picked, setPicked] = useState<number>();
   const mayEdit = workspace.role !== "AUDITOR";
 
   const app = apps.data?.find((a) => a.environments.some((e) => e.id === id));
@@ -31,6 +33,13 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
     return apps.data ? <p>No such environment.</p> : <Problem message={apps.error} />;
   }
   const online = environment.runners.some((r) => r.online);
+  // What can be run is what the runners offer: those online, or else those seen before.
+  const seen = environment.runners.filter((r) => r.lastSeen);
+  const offered = new Set((online ? seen.filter((r) => r.online) : seen).flatMap((r) => r.scenarios));
+  const choices = scenarios.data?.filter((s) => (offered.size ? offered.has(s.number) : s.number <= 100)) ?? [];
+  const chosen = choices.find((s) => s.number === picked)?.number ?? choices[0]?.number;
+  const connected = (chosen ?? 0) > 100;
+  const hasConnected = [...offered].some((n) => n > 100);
 
   function addRunner(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -53,11 +62,11 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
       const made = await post<{ id: string }>(`${base}/runs`, {
         environmentId: id,
         scenario: Number(form.get("scenario")),
-        mode,
+        mode: connected ? "connected" : mode,
         users: Number(form.get("users")),
         deletes: Number(form.get("deletes")),
         seed: Number(form.get("seed")),
-        disabledGuards: mode === "guarded" ? form.getAll("guard").join(",") : "",
+        disabledGuards: !connected && mode === "guarded" ? form.getAll("guard").join(",") : "",
       });
       window.location.hash = `#/runs/${made.id}`;
     });
@@ -117,13 +126,15 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
             <pre data-testid="register-command">
               ./pod agent --server {window.location.origin} --register {token}
             </pre>
+            <p>For an app of your own, add <code>--app pod.yaml</code>.</p>
           </div>
         )}
       </section>
 
       {environment.kind === "production" ? (
         <p className="notice">
-          Faults are never injected into production. Production allows only watch mode, which arrives in release 0.4.
+          Faults are never injected into production. Production allows only watch mode, which reads and never
+          writes.
         </p>
       ) : (
         mayEdit && (
@@ -131,9 +142,15 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
             <h2>Start a run</h2>
             <fieldset>
               <legend>Scenario</legend>
-              {scenarios.data?.map((s) => (
+              {choices.map((s) => (
                 <label key={s.number} className="choice">
-                  <input type="radio" name="scenario" value={s.number} defaultChecked={s.number === 1} />
+                  <input
+                    type="radio"
+                    name="scenario"
+                    value={s.number}
+                    checked={s.number === chosen}
+                    onChange={() => setPicked(s.number)}
+                  />
                   <span>
                     {s.number}. {s.title} <span className="muted">· {s.rule}</span>
                   </span>
@@ -141,28 +158,30 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
               ))}
             </fieldset>
             <div className="row">
-              <label>
-                Mode
-                <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                  <option value="normal">normal: delete once</option>
-                  <option value="retrying">retrying: saved workflow</option>
-                  <option value="guarded">guarded: full design</option>
-                </select>
-              </label>
+              {!connected && (
+                <label>
+                  Mode
+                  <select value={mode} onChange={(e) => setMode(e.target.value)}>
+                    <option value="normal">normal: delete once</option>
+                    <option value="retrying">retrying: saved workflow</option>
+                    <option value="guarded">guarded: full design</option>
+                  </select>
+                </label>
+              )}
               <label>
                 Users
-                <input name="users" type="number" min={1} max={5000} defaultValue={500} />
+                <input key={String(connected)} name="users" type="number" min={1} max={5000} defaultValue={connected ? 50 : 500} />
               </label>
               <label>
                 To delete
-                <input name="deletes" type="number" min={1} max={5000} defaultValue={50} />
+                <input key={String(connected)} name="deletes" type="number" min={1} max={5000} defaultValue={connected ? 10 : 50} />
               </label>
               <label>
                 Seed
                 <input name="seed" type="number" defaultValue={1} />
               </label>
             </div>
-            {mode === "guarded" && (
+            {!connected && mode === "guarded" && (
               <fieldset className="row">
                 <legend>Switch off a guard, to check that the runner notices</legend>
                 {GUARDS.map((guard) => (
@@ -172,7 +191,11 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
                 ))}
               </fieldset>
             )}
-            <p className="muted">A run erases all data in the environment's test stores first.</p>
+            <p className="muted">
+              {connected
+                ? "A run creates fake users through the app's own API and deletes some. It refuses stores not marked as a test environment."
+                : "A run erases all data in the environment's test stores first."}
+            </p>
             {!online && <p className="muted">No runner is online. The run waits in the queue until one is.</p>}
             <Problem message={start.error} />
             <button disabled={start.busy}>Queue run</button>
@@ -180,7 +203,13 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
         )
       )}
 
-      <DataMap path={`${base}/environments/${id}/data-map`} mayDecide={mayEdit} />
+      <WatchList
+        path={`${base}/environments/${id}/watch`}
+        explain={environment.kind === "production" || hasConnected}
+      />
+
+      {/* The assistant reads the sample app's stores only, so a connected app is not sent to it. */}
+      {!hasConnected && <DataMap path={`${base}/environments/${id}/data-map`} mayDecide={mayEdit} />}
 
       <section className="card">
         <h2>Runs</h2>

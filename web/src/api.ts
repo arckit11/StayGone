@@ -18,6 +18,7 @@ export interface Runner {
   online: boolean;
   lastSeen: string | null;
   stores: string[];
+  scenarios: number[];
 }
 
 export interface Environment {
@@ -107,6 +108,56 @@ export interface Member {
   accountId: string;
   email: string;
   role: Role;
+}
+
+export interface Watch {
+  users: number;
+  returned: number;
+  results: { subject: string; store: string; state: string; checkedAt: string; returnedAt: string | null }[];
+}
+
+export interface AlertChannel {
+  id: string;
+  url: string;
+  createdAt: string;
+  waiting: number;
+  lastError: string | null;
+}
+
+export interface CiToken {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsed: string | null;
+}
+
+export interface ReportSummary {
+  id: string;
+  runId: string;
+  scenario: number;
+  mode: string;
+  state: RunState;
+  createdAt: string;
+}
+
+export interface SignedReport {
+  report: string;
+  signature: string;
+  publicKey: string;
+}
+
+export interface Report {
+  app: string;
+  environment: string;
+  outcome: RunState;
+  generatedAt: string;
+  runId: string;
+  checked: { scenario: string; mode: string; seed: number; fakeUsers: number; erased: number;
+    stores: string[] | null; window: string; guardsSwitchedOff: string };
+  results: Record<string, number | string | null>;
+  findings: { rule: number; title: string; store: string; usersAffected: number; likelyCause: string }[];
+  kept: string[];
+  notCovered: string[];
 }
 
 export class ApiError extends Error {

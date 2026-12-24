@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, get, post, type Me, type Workspace } from "./api";
 import { useRoute } from "./hooks";
 import { Environment } from "./pages/Environment";
-import { Members } from "./pages/Members";
 import { Overview } from "./pages/Overview";
+import { ReportView, Reports, Verify } from "./pages/Reports";
 import { RunView } from "./pages/RunView";
+import { Settings } from "./pages/Settings";
 import { SignIn } from "./pages/SignIn";
 
 export function App() {
@@ -29,6 +30,21 @@ export function App() {
     void load();
   }, [load]);
 
+  // Checking a report's signature needs no account.
+  if (route[0] === "verify") {
+    return (
+      <>
+        <header>
+          <a className="brand" href="#/">
+            Proof of deletion
+          </a>
+        </header>
+        <main>
+          <Verify />
+        </main>
+      </>
+    );
+  }
   if (me === undefined) {
     return <p className="loading">Loading…</p>;
   }
@@ -56,7 +72,8 @@ export function App() {
         </a>
         <nav>
           <a href="#/">Overview</a>
-          <a href="#/members">Members</a>
+          <a href="#/reports">Reports</a>
+          <a href="#/settings">Settings</a>
         </nav>
         <div className="who">
           {me.workspaces.length > 1 ? (
@@ -85,8 +102,12 @@ export function App() {
           <Environment key={route[1]} workspace={workspace} id={route[1]} />
         ) : route[0] === "runs" && route[1] ? (
           <RunView key={route[1]} workspace={workspace} id={route[1]} finding={route[2]} />
-        ) : route[0] === "members" ? (
-          <Members key={workspace.id} workspace={workspace} />
+        ) : route[0] === "reports" && route[1] ? (
+          <ReportView key={route[1]} workspace={workspace} id={route[1]} />
+        ) : route[0] === "reports" ? (
+          <Reports key={workspace.id} workspace={workspace} />
+        ) : route[0] === "settings" ? (
+          <Settings key={workspace.id} workspace={workspace} />
         ) : (
           <Overview key={workspace.id} workspace={workspace} />
         )}

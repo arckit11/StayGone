@@ -21,10 +21,10 @@ export function Members({ workspace }: { workspace: Workspace }) {
 
   return (
     <>
-      <h1>Members</h1>
-      <p className="muted">Owners manage access, engineers run tests, auditors read results.</p>
-      <Problem message={members.error ?? action.error} />
       <section className="card">
+        <h2>Members</h2>
+        <p className="muted">Owners manage access, engineers run tests, auditors read results and reports.</p>
+        <Problem message={members.error ?? action.error} />
         <div className="scroll">
           <table>
             <thead>

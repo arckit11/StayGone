@@ -34,9 +34,24 @@ public class SealedEvents {
         this.masterKey = Base64.getDecoder().decode(masterKey);
     }
 
+    private SealedEvents() {
+        this.guardDbUrl = null;
+        this.dbUser = null;
+        this.dbPassword = null;
+        this.masterKey = null;
+    }
+
+    /** For an app that seals nothing this runner could open. */
+    public static SealedEvents none() {
+        return new SealedEvents();
+    }
+
     /** Reads the keys that exist now; the result opens payloads with them. */
     Opener opener() {
         var keys = new HashMap<String, byte[]>();
+        if (guardDbUrl == null) {
+            return new Opener(null, keys);
+        }
         try (var connection = DriverManager.getConnection(guardDbUrl, dbUser, dbPassword);
              var statement = connection.createStatement();
              var rows = statement.executeQuery(

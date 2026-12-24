@@ -1,0 +1,62 @@
+# How proof of deletion reaches listmonk. Every key is described in docs/connect.md.
+name: listmonk
+
+app:
+  url: http://127.0.0.1:46911
+  health: /health
+  auth:
+    user: pod
+    password: ${LISTMONK_TOKEN}
+  create:
+    - method: POST
+      path: /api/subscribers
+      id: /data/id
+      body:
+        email: "{marker:email}@example.test"
+        name: "{marker:name}"
+        status: enabled
+        lists: [1]
+        attribs:
+          phone: "{marker:phone}"
+          note: "{marker:note}"
+  delete:
+    method: DELETE
+    path: /api/subscribers/{id}
+  # listmonk answers 400, not 404, for a subscriber that does not exist.
+  status:
+    path: /api/subscribers/{id}
+    gone: [400, 404]
+  write:
+    method: PUT
+    path: /api/subscribers/{id}
+    body:
+      email: "{marker:email}@example.test"
+      name: "{marker:name}"
+      status: enabled
+      lists: [1]
+      attribs:
+        note: "{marker:changed}"
+
+stores:
+  - type: postgres
+    url: jdbc:postgresql://127.0.0.1:46910/listmonk
+    user: listmonk
+    password: listmonk
+    # These tables point at a subscriber by ID. Their rows carry no personal value, so they are listed here.
+    references:
+      - subscriber_lists.subscriber_id
+      - campaign_views.subscriber_id
+      - link_clicks.subscriber_id
+      - bounces.subscriber_id
+
+restore:
+  store: postgres
+  stop: [docker, compose, stop, app]
+  start: [docker, compose, start, app]
+
+watch:
+  keep: 30d
+  find:
+    - {store: postgres, table: subscribers, column: id, by: id}
+    - {store: postgres, table: subscribers, column: email, by: email}
+    - {store: postgres, table: subscriber_lists, column: subscriber_id, by: id}

@@ -7,6 +7,8 @@
 | Sample app | `sample-app/` | Support tickets with AI search (Java 21, Spring Boot). Holds the reference deletion engine. |
 | Indexer | `indexer/` | Python service: consumes ticket events, embeds them with a small local model (BAAI/bge-small-en-v1.5), copies them into each store, answers embed and compose calls. |
 | Runner | `runner/` | Command-line harness, or an agent that takes jobs from the server: seeds users, breaks things, reads every store, judges. Shares no code with the app. |
+| Guard libraries | `guard-java/`, `guard-python/` | Ledger, checked write, consumer filter and restore gate, used by the sample app and indexer. |
+| CI plugin | `ci/` | Queues runs with a CI token and fails the job unless all pass. |
 | Mapping assistant | `assistant/` | Rules and a small local model that suggest which fields hold personal data. Runs in a container with no network. |
 | Stack | `deploy/` | PostgreSQL with pgvector, Kafka, Redis, Qdrant and Toxiproxy, plus MongoDB, Elasticsearch, S3 storage (SeaweedFS) and Chroma when chosen. All on 127.0.0.1 in the 46xxx port range. |
 | Server | `server/` | Java 21, Spring Boot and its own PostgreSQL: accounts, workspaces, run queue, results. Ports 47080 and 47432. |
@@ -183,7 +185,7 @@ field names with the kind and source, never a value, and IDs inside names are re
 rejects each in the web app. A later upload replaces the undecided suggestions and keeps the decisions.
 
 The data map is a record for people. No scenario or probe reads it: the probes still know the sample app's stores, so
-an app other than the sample cannot be tested yet.
+an app other than the sample is described by a file instead (see release 0.4).
 
 How well the assistant does: [mapping-results.md](mapping-results.md).
 
@@ -204,12 +206,60 @@ Results: [leak-results.md](leak-results.md).
 | About 10 schemas labelled by hand | Ten, labelled by the AI model that wrote the assistant. No person has checked them. |
 | Data map drives the testing | It is stored and reviewed; the runner does not yet use it. |
 
+## Protection (release 0.4)
+
+### Guard libraries
+
+`guard-java` and `guard-python` hold what an app can reuse: the ledger, the checked write (write, ask the ledger,
+undo), the consumer filter and the restore gate. They need only PostgreSQL. The sample app and the indexer use them,
+with the same switches as before, so the runner still notices each guard switched off. The per-user keys, the second
+sweep, legal holds and the deletion workflow stay in the sample app.
+
+### A connected app
+
+A YAML file names the calls that create, delete, read and change a user, and the stores to read
+([connect.md](connect.md)). The runner creates its own users with markers salted per run, waits until every store
+shows them, and judges with the same rules. It empties nothing. It refuses unless the owner has put a marker in the
+stores. Three scenarios, numbered from 101: plain deletion, changes during deletion, and a restored backup. Such a
+runner tells the server which scenarios it offers, and is given only those.
+
+The second app is [listmonk](https://github.com/knadh/listmonk) 6.2.0. 101 and 102 held. 103 broke *Gone stays
+gone* for all erased users, as it must for any app with nothing to reapply deletions after a restore.
+
+### Watch mode
+
+The runner keeps the list of erased users in its own folder, mode 600, and drops entries after the period in the
+file. Each look reads only. The server receives a keyed HMAC of each user's identifiers, the store and a state. The
+key stays with the runner, so the server cannot test whether a given person is on the list. A store that cannot be
+read reports *unknown*, which does not clear an earlier *returned*.
+
+### Alerts, CI and reports
+
+- A webhook is told when a watched user is first found again in a store, and when a run breaks a rule. Delivery is
+  retried up to eight times with growing waits, so it may arrive twice. The server will not post to link-local
+  addresses or, unless `POD_LOCAL_ALERTS=true`, to itself, and follows no redirects. Private networks are allowed,
+  and the address is checked before the request resolves it again. That suits a server one team runs for itself. A
+  public one, such as the hosted demo planned for 1.0, needs its outgoing traffic restricted as well.
+- A CI token belongs to one test environment, can queue runs there and read them, and stops working if its maker
+  loses the right to run tests. Only its hash is stored.
+- A report is JSON, signed with the server's Ed25519 key behind a prefix that keeps it apart from job signatures. It
+  lists the stores, scenario, time window, findings, what was kept and what was not covered. The verify page needs no
+  account.
+
+### Where 0.4 differs from the plan
+
+| Plan | What is built |
+|---|---|
+| Screens for Watch, Reports and Settings | Watch is a section of the environment screen; Reports and Settings are screens. |
+| Run tests on a schedule | Not built. CI's own scheduler can call the plugin. |
+| Two runs compared side by side | Not built. |
+| A second app connects using only the documentation | listmonk connects, but the author of the guide wrote its file. Nobody else has tried the guide. |
+
 ## Not in this release
 
 | Item | Status |
 |---|---|
-| Testing an app other than the sample app | Needs probes and scenarios driven by the data map. |
-| Watch mode, CI tokens, alerts | 0.4. |
+| Fault injection (lost replies, outages, crashes) against a connected app | Its stores are not behind a proxy the runner controls. |
 | Load test of 5,000 events a second | 1.0. No throughput figure is claimed. |
 | Time until a returned copy was removed, cost to normal requests | Needed for the 1.0 benchmark. |
 

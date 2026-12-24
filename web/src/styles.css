@@ -47,7 +47,7 @@ main { max-width: 1000px; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
 fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0; }
 label { display: flex; flex-direction: column; gap: 0.2rem; }
 .choice { flex-direction: row; align-items: baseline; gap: 0.5rem; }
-input, select, button { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 6px;
+input, select, button, textarea { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 6px;
   padding: 0.4rem 0.6rem; background: var(--surface); }
 input[type="number"] { width: 7rem; }
 button { background: var(--accent); border-color: var(--accent); color: var(--surface); cursor: pointer; }
@@ -86,3 +86,5 @@ pre { overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
 .numbers dt { color: var(--muted); font-size: 0.82rem; }
 .numbers dd { margin: 0; font-size: 1.6rem; font-weight: 700; }
 .bad { color: var(--bad); }
+textarea { width: 100%; resize: vertical; }
+input[type="url"] { min-width: 18rem; max-width: 100%; }

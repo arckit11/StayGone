@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.CookieManager;
 import java.net.HttpCookie;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -14,10 +15,14 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
+import com.sun.net.httpserver.HttpServer;
 import io.proofofdeletion.server.run.LeaseSweeper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +40,7 @@ import tools.jackson.databind.json.JsonMapper;
  * The server over real HTTP and a real PostgreSQL. It connects as the application role, not the container's
  * superuser, because only then does row-level security apply.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "pod.lease=3s")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"pod.lease=3s", "pod.local-alerts=true"})
 class PlatformTest {
 
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18-alpine");
@@ -99,7 +104,7 @@ class PlatformTest {
         try (var single = appRole()) {
             var jdbc = JdbcClient.create(single.source);
             for (String table : List.of("workspace", "member", "app", "environment", "runner", "run", "run_event",
-                    "finding", "audit_log", "data_map")) {
+                    "finding", "audit_log", "data_map", "watch_result", "alert_channel", "alert", "ci_token", "report")) {
                 assertThat(count(jdbc, table)).as(table + " with no workspace set").isZero();
             }
             jdbc.sql("SELECT set_config('pod.workspace', ?, false)").param(bob.workspace).query(String.class).single();
@@ -265,6 +270,186 @@ class PlatformTest {
         var after = ann.get(map).json();
         assertThat(after.size()).isEqualTo(1);
         assertThat(after.get(0).path("status").asString()).isEqualTo("confirmed");
+    }
+
+    /** A connected app's runner is given only the scenarios it says it has, and the built-in one only its own. */
+    @Test
+    void aRunnerIsGivenOnlyTheScenariosItOffers() throws Exception {
+        var ann = signUp("Ann's");
+        String environment = ann.testEnvironment("newsletter");
+        var runner = runner(ann, environment);
+
+        assertThat(ann.post(ann.base() + "/runs", Map.of("environmentId", environment, "scenario", 101,
+                "mode", "guarded")).status()).as("a connected app has no guards").isEqualTo(400);
+        String run = ann.post(ann.base() + "/runs", Map.of("environmentId", environment, "scenario", 101)).json()
+                .path("id").asString();
+
+        assertThat(runner.call("/api/runner/claim", Map.of("stores", List.of("postgres"))).status())
+                .as("the built-in runner").isEqualTo(204);
+        var claimed = runner.call("/api/runner/claim",
+                Map.of("stores", List.of("postgres"), "scenarios", List.of(101, 102)));
+        assertThat(claimed.status()).isEqualTo(200);
+        var job = JSON.readTree(claimed.json().path("job").asString());
+        assertThat(job.path("runId").asString()).isEqualTo(run);
+        assertThat(job.path("mode").asString()).isEqualTo("connected");
+        var offered = ann.get(ann.base() + "/apps").json().get(0).path("environments").get(0).path("runners")
+                .get(0).path("scenarios");
+        assertThat(offered.toString()).isEqualTo("[101,102]");
+    }
+
+    /** A user who comes back is reported once, by hash, to the dashboard and to the webhook. */
+    @Test
+    void aReturnedUserRaisesOneAlert() throws Exception {
+        var received = new LinkedBlockingQueue<String>();
+        var webhook = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        webhook.createContext("/", exchange -> {
+            received.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        webhook.start();
+        try {
+            var ann = signUp("Ann's");
+            var bob = signUp("Bob's");
+            String environment = ann.testEnvironment("shop");
+            var runner = runner(ann, environment);
+            String channels = ann.base() + "/alert-channels";
+            assertThat(ann.post(channels, Map.of("url", "http://169.254.169.254/latest")).status())
+                    .as("a cloud machine's metadata").isEqualTo(400);
+            assertThat(ann.post(channels, Map.of("url", "file:///etc/passwd")).status()).isEqualTo(400);
+            assertThat(bob.get(channels).status()).isEqualTo(404);
+            assertThat(ann.post(channels,
+                    Map.of("url", "http://127.0.0.1:" + webhook.getAddress().getPort() + "/hook")).status())
+                    .isEqualTo(201);
+
+            var back = Map.of("sightings", List.of(
+                    Map.of("subject", "0123456789abcdef", "store", "postgres", "state", "RETURNED"),
+                    Map.of("subject", "fedcba9876543210", "store", "postgres", "state", "GONE")));
+            assertThat(runner.call("/api/runner/watch", back).status()).isEqualTo(200);
+            assertThat(runner.call("/api/runner/watch", back).status()).isEqualTo(200);
+            assertThat(runner.call("/api/runner/watch", Map.of("sightings", List.of(
+                    Map.of("subject", "a@example.test", "store", "postgres", "state", "GONE")))).status())
+                    .as("only hashes are accepted").isEqualTo(400);
+
+            var alert = JSON.readTree(received.poll(10, TimeUnit.SECONDS));
+            assertThat(alert.path("kind").asString()).isEqualTo("user-returned");
+            assertThat(alert.path("found").size()).isEqualTo(1);
+            assertThat(received.poll(3, TimeUnit.SECONDS)).as("not told twice").isNull();
+
+            // A store that cannot be read does not clear what was found; a user found gone does.
+            String watch = ann.base() + "/environments/" + environment + "/watch";
+            var sighting = new HashMap<>(Map.of("subject", "0123456789abcdef", "store", "postgres"));
+            sighting.put("state", "UNKNOWN");
+            runner.call("/api/runner/watch", Map.of("sightings", List.of(sighting)));
+            assertThat(ann.get(watch).json().path("returned").asInt()).isEqualTo(1);
+            sighting.put("state", "GONE");
+            runner.call("/api/runner/watch", Map.of("sightings", List.of(sighting)));
+            var after = ann.get(watch).json();
+            assertThat(after.path("users").asInt()).isEqualTo(2);
+            assertThat(after.path("returned").asInt()).isZero();
+            assertThat(after.path("results").get(0).path("returnedAt").isNull()).as("still on record").isFalse();
+            assertThat(bob.get(bob.base() + "/environments/" + environment + "/watch").json().path("users").asInt())
+                    .isZero();
+        } finally {
+            webhook.stop(0);
+        }
+    }
+
+    @Test
+    void aCiTokenRunsTestsInItsOwnEnvironmentAndNothingElse() throws Exception {
+        var ann = signUp("Ann's");
+        var reader = signUp("Reader's");
+        String environment = ann.testEnvironment("ledger");
+        String elsewhere = ann.testEnvironment("other");
+        ann.post(ann.base() + "/members", Map.of("email", reader.email, "role", "AUDITOR"));
+        String tokens = ann.base() + "/environments/" + environment + "/ci-tokens";
+        assertThat(reader.post(tokens, Map.of("name", "ci")).status()).isEqualTo(403);
+        var made = ann.post(tokens, Map.of("name", "ci")).json();
+        var ci = new Ci(made.path("token").asString());
+
+        assertThat(new Ci("podci_wrong").post("/api/ci/runs", Map.of("scenario", 1, "mode", "guarded")).status())
+                .isEqualTo(401);
+        assertThat(ci.get(ann.base() + "/apps").status()).as("the token is not a session").isEqualTo(401);
+        var started = ci.post("/api/ci/runs", Map.of("scenario", 1, "mode", "guarded", "environmentId", elsewhere));
+        assertThat(started.status()).as(started.body()).isEqualTo(201);
+        String run = started.json().path("id").asString();
+        assertThat(ci.get("/api/ci/runs/" + run).json().path("run").path("environmentId").asString())
+                .isEqualTo(environment);
+        String other = ann.queueRun(elsewhere);
+        assertThat(ci.get("/api/ci/runs/" + other).status()).isEqualTo(404);
+
+        assertThat(ann.send("DELETE", ann.base() + "/ci-tokens/" + made.path("id").asString(), null, true).status())
+                .isEqualTo(204);
+        assertThat(ci.get("/api/ci/runs/" + run).status()).isEqualTo(401);
+    }
+
+    @Test
+    void aReportIsSignedAndAnyoneCanCheckIt() throws Exception {
+        var ann = signUp("Ann's");
+        var bob = signUp("Bob's");
+        String environment = ann.testEnvironment("crm");
+        var runner = runner(ann, environment);
+        String run = ann.queueRun(environment);
+        var job = JSON.readTree(runner.call("/api/runner/claim", Map.of("stores", List.of("postgres"))).json()
+                .path("job").asString());
+        String report = ann.base() + "/runs/" + run + "/report";
+        assertThat(ann.post(report, Map.of()).status()).as("not finished").isEqualTo(409);
+        runner.call("/api/runner/runs/" + run + "/result", Map.of("leaseToken", job.path("leaseToken").asString(),
+                "state", "PASSED", "summary", Map.of("stores", List.of("postgres"), "keptInBackup", 4),
+                "findings", List.of()));
+
+        assertThat(bob.post(bob.base() + "/runs/" + run + "/report", Map.of()).status()).isEqualTo(404);
+        String id = ann.post(report, Map.of()).json().path("id").asString();
+        var signed = ann.get(ann.base() + "/reports/" + id).json();
+        String text = signed.path("report").asString();
+        var body = JSON.readTree(text);
+        assertThat(body.path("checked").path("stores").get(0).asString()).isEqualTo("postgres");
+        assertThat(body.path("kept").get(0).asString()).contains("4 of the erased users");
+        assertThat(body.path("notCovered").size()).isPositive();
+        assertThat(bob.get(bob.base() + "/reports/" + id).status()).isEqualTo(404);
+
+        var anyone = new Person();
+        String signature = signed.path("signature").asString();
+        assertThat(anyone.send("POST", "/api/public/verify", Map.of("report", text, "signature", signature), false)
+                .json().path("valid").asBoolean()).isTrue();
+        assertThat(anyone.send("POST", "/api/public/verify",
+                Map.of("report", text.replace("PASSED", "BROKEN"), "signature", signature), false)
+                .json().path("valid").asBoolean()).isFalse();
+        assertThat(anyone.send("POST", "/api/public/verify", Map.of("report", text, "signature", "not base64!"),
+                false).json().path("valid").asBoolean()).isFalse();
+        // Nor is the signature one for a job: the two are signed differently.
+        assertThat(Crypto.verify(runner.serverPublicKey, text.getBytes(StandardCharsets.UTF_8), signature)).isFalse();
+    }
+
+    private Runner runner(Person owner, String environment) throws Exception {
+        return new Runner(owner.post(owner.base() + "/environments/" + environment + "/runners", Map.of("name", "r1"))
+                .json().path("registrationToken").asString());
+    }
+
+    /** A CI job: no cookies, only its token. */
+    private class Ci {
+
+        private final String token;
+
+        Ci(String token) {
+            this.token = token;
+        }
+
+        Response get(String path) throws Exception {
+            return send(HttpRequest.newBuilder().GET(), path);
+        }
+
+        Response post(String path, Object body) throws Exception {
+            return send(HttpRequest.newBuilder().header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))), path);
+        }
+
+        private Response send(HttpRequest.Builder request, String path) throws Exception {
+            var response = HttpClient.newHttpClient().send(request
+                    .uri(URI.create("http://localhost:" + port + path))
+                    .header("Authorization", "Bearer " + token).build(), HttpResponse.BodyHandlers.ofString());
+            return new Response(response.statusCode(), response.body());
+        }
     }
 
     private record Response(int status, String body) {

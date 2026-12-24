@@ -51,7 +51,7 @@ public class Runs {
         this.json = json;
     }
 
-    Optional<Run> find(UUID id) {
+    public Optional<Run> find(UUID id) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM run WHERE id = ?").param(id)
                 .query((rs, row) -> run(rs)).optional();
     }
@@ -74,7 +74,7 @@ public class Runs {
                 .list();
     }
 
-    List<Finding> findings(UUID run) {
+    public List<Finding> findings(UUID run) {
         return jdbc.sql("""
                         SELECT rule, title, store, users_affected, cause, fix, examples::text FROM finding
                          WHERE run_id = ? ORDER BY rule, store

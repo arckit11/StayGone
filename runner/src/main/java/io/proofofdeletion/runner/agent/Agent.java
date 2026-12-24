@@ -18,6 +18,7 @@ import io.proofofdeletion.runner.Home;
 import io.proofofdeletion.runner.Http;
 import io.proofofdeletion.runner.Redact;
 import io.proofofdeletion.runner.RunResult;
+import io.proofofdeletion.runner.connect.Watch;
 
 /** Collects jobs from the server, runs them beside the stores, and reports back with values removed. */
 public final class Agent {
@@ -45,6 +46,25 @@ public final class Agent {
         }
     }
 
+    /** Keyed hashes of users and what was found for each: nothing that names anyone. */
+    public static void sendWatch(Home home, List<Watch.Sighting> sightings) {
+        var identity = Identity.load(home).orElseThrow(() -> new IllegalStateException(
+                "Not registered yet: create a runner in the web app and use: pod agent --register"));
+        var server = new Server(identity);
+        for (int from = 0; from < sightings.size(); from += 500) {
+            var batch = sightings.subList(from, Math.min(from + 500, sightings.size()));
+            try {
+                var response = server.post("/api/runner/watch", Map.of("sightings", batch));
+                if (!response.ok()) {
+                    System.err.println("The server refused the results: " + response.status());
+                }
+            } catch (RuntimeException e) {
+                // The next look sends the state as it is then.
+                System.err.println(e.getMessage());
+            }
+        }
+    }
+
     /** Field names only, for a person to confirm in the web app. */
     public static void sendDataMap(Home home, List<DataMap.Suggestion> suggestions) {
         var identity = Identity.load(home).orElseThrow(() -> new IllegalStateException(
@@ -59,7 +79,7 @@ public final class Agent {
      * @param stores  the kinds of store this runner reaches. Addresses and passwords stay here.
      * @param execute runs a job's scenario, reporting into the events given
      */
-    public static void serve(Home home, List<String> stores,
+    public static void serve(Home home, List<String> stores, List<Integer> scenarios,
                              BiFunction<Map<String, Object>, Events, RunResult> execute) {
         var identity = Identity.load(home).orElseThrow(() -> new IllegalStateException(
                 "Not registered yet: create a runner in the web app and use --register"));
@@ -67,7 +87,7 @@ public final class Agent {
         System.out.println("Waiting for runs from " + identity.server());
         while (true) {
             try {
-                if (!collect(server, identity, stores, execute)) {
+                if (!collect(server, identity, stores, scenarios, execute)) {
                     Await.sleep(Duration.ofSeconds(2));
                 }
             } catch (RuntimeException e) {
@@ -77,9 +97,9 @@ public final class Agent {
         }
     }
 
-    private static boolean collect(Server server, Identity identity, List<String> stores,
+    private static boolean collect(Server server, Identity identity, List<String> stores, List<Integer> scenarios,
                                    BiFunction<Map<String, Object>, Events, RunResult> execute) {
-        var response = server.post("/api/runner/claim", Map.of("stores", stores));
+        var response = server.post("/api/runner/claim", Map.of("stores", stores, "scenarios", scenarios));
         if (response.status() == 204) {
             return false;
         }
@@ -90,7 +110,7 @@ public final class Agent {
         if (!server.signed(text, response.json().path("signature").asString())) {
             throw new IllegalStateException("Refusing a job that the server did not sign");
         }
-        var job = Job.parse(text, identity.runnerId());
+        var job = Job.parse(text, identity.runnerId(), scenarios);
         System.out.println("Run " + job.runId() + ": scenario " + job.scenario() + ", " + job.mode()
                 + " (attempt " + job.attempt() + ")");
         try (var outbound = new Outbound(server, job, identity.leaseSeconds())) {

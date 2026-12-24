@@ -3,11 +3,9 @@ package io.proofofdeletion.server.run;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,30 +35,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api")
 class RunController {
 
-    /** The built-in scenarios. A job can name nothing else. */
-    record Scenario(int number, String title, String rule) {
-    }
-
-    private static final List<Scenario> SCENARIOS = List.of(
-            new Scenario(1, "A delayed \"ticket created\" event arrives after deletion", "Gone stays gone"),
-            new Scenario(2, "A Kafka consumer is reset and replays old events", "Gone stays gone"),
-            new Scenario(3, "A slow reader refills the cache after it was cleared", "Gone stays gone"),
-            new Scenario(4, "The engine is killed after each workflow step", "Complete means gone; it finishes"),
-            new Scenario(5, "Qdrant applies a delete but the reply is lost", "It finishes"),
-            new Scenario(6, "Qdrant is unreachable during deletion", "Complete means gone"),
-            new Scenario(7, "A dead-letter event is retried a day later", "Complete means gone; gone stays gone"),
-            new Scenario(8, "A backup taken before the deletion is restored", "Gone stays gone"),
-            new Scenario(9, "Embeddings are copied to a new model's collection during deletion", "Gone stays gone"),
-            new Scenario(10, "A legal hold arrives halfway through a deletion", "Holds are respected"));
-
-    private static final Set<String> MODES = Set.of("normal", "retrying", "guarded");
-    private static final Set<String> GUARDS = Set.of("ledger-filter", "write-then-check", "key-destroy",
-            "second-sweep", "cancel-queued", "restore-gate", "hold-recheck");
-
-    record NewRun(UUID environmentId, int scenario, String mode, Long seed, Integer users, Integer deletes,
-                  String disabledGuards) {
-    }
-
     record Detail(Runs.Run run, List<Runs.Finding> findings) {
     }
 
@@ -70,7 +44,10 @@ class RunController {
     private final Runs runs;
     private final ExecutorService streams = Executors.newVirtualThreadPerTaskExecutor();
 
-    RunController(JdbcClient jdbc, Tenant tenant, Workspaces workspaces, Runs runs) {
+    private final RunQueue queue;
+
+    RunController(JdbcClient jdbc, Tenant tenant, Workspaces workspaces, Runs runs, RunQueue queue) {
+        this.queue = queue;
         this.jdbc = jdbc;
         this.tenant = tenant;
         this.workspaces = workspaces;
@@ -78,54 +55,17 @@ class RunController {
     }
 
     @GetMapping("/scenarios")
-    List<Scenario> scenarios() {
-        return SCENARIOS;
+    List<RunQueue.Scenario> scenarios() {
+        return RunQueue.SCENARIOS;
     }
 
     /** Puts a run in the queue for the environment's runner to collect. */
     @PostMapping("/workspaces/{workspace}/runs")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, UUID> create(@PathVariable UUID workspace, @AuthenticationPrincipal Account account,
-                             @RequestBody NewRun request) {
+                             @RequestBody RunQueue.NewRun request) {
         workspaces.require(workspace, account.id(), Role.ENGINEER);
-        int users = request.users() == null ? 500 : request.users();
-        int deletes = request.deletes() == null ? 50 : request.deletes();
-        long seed = request.seed() == null ? 1 : request.seed();
-        String guards = request.disabledGuards() == null ? "" : request.disabledGuards().strip();
-        if (request.environmentId() == null || SCENARIOS.stream().noneMatch(s -> s.number() == request.scenario())
-                || !MODES.contains(request.mode())) {
-            throw ApiException.badRequest("Name an environment, a scenario from 1 to 10 and a mode");
-        }
-        if (users < 1 || users > 5000 || deletes < 1 || deletes > users) {
-            throw ApiException.badRequest("Use 1 to 5000 users and delete no more than you create");
-        }
-        if (request.scenario() == 4 && deletes < 14) {
-            throw ApiException.badRequest("Scenario 4 needs at least 14 deletions, one for each workflow step");
-        }
-        if (!guards.isEmpty() && !GUARDS.containsAll(Arrays.asList(guards.split(",")))) {
-            throw ApiException.badRequest("Unknown guard");
-        }
-        var id = UUID.randomUUID();
-        tenant.run(workspace, () -> {
-            String kind = jdbc.sql("SELECT kind FROM environment WHERE id = ?").param(request.environmentId())
-                    .query(String.class).optional().orElseThrow(ApiException::notFound);
-            if (!kind.equals("test")) {
-                throw ApiException.badRequest("Faults are never injected into production, "
-                        + "which allows only watch mode (release 0.4)");
-            }
-            jdbc.sql("SELECT pod_ensure_event_partition(now())").query((rs, row) -> "").single();
-            jdbc.sql("""
-                            INSERT INTO run (id, workspace_id, environment_id, created_by, scenario, mode, seed,
-                                             users, deletes, disabled_guards, state)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED')
-                            """)
-                    .params(id, workspace, request.environmentId(), account.id(), request.scenario(), request.mode(),
-                            seed, users, deletes, guards)
-                    .update();
-            workspaces.audit(workspace, account.id(), "run.create",
-                    "scenario " + request.scenario() + " " + request.mode());
-        });
-        return Map.of("id", id);
+        return Map.of("id", queue.add(workspace, account.id(), request));
     }
 
     @GetMapping("/workspaces/{workspace}/runs")

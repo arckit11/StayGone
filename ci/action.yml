@@ -1,0 +1,36 @@
+name: Proof of deletion
+description: Queue deletion tests and fail the job if a rule is broken or nothing was proved
+inputs:
+  server:
+    description: Address of the proof-of-deletion server
+    required: true
+  token:
+    description: A CI token for one test environment; keep it in your secrets
+    required: true
+  scenarios:
+    description: Scenario numbers separated by commas, such as 101,102,103
+    required: true
+  mode:
+    description: normal, retrying or guarded; leave empty for a connected app
+    default: ""
+  seed:
+    description: The same seed gives the same users and the same order
+    default: "1"
+  timeout-minutes:
+    description: How long to wait for the runs
+    default: "30"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # Passed as variables, so that no input is ever read as part of the script.
+      env:
+        POD_SERVER: ${{ inputs.server }}
+        POD_TOKEN: ${{ inputs.token }}
+        SCENARIOS: ${{ inputs.scenarios }}
+        MODE: ${{ inputs.mode }}
+        SEED: ${{ inputs.seed }}
+        TIMEOUT: ${{ inputs.timeout-minutes }}
+      run: >
+        python3 "$GITHUB_ACTION_PATH/pod_ci.py" --scenarios "$SCENARIOS" --mode "$MODE" --seed "$SEED"
+        --timeout-minutes "$TIMEOUT"

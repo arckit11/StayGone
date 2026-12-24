@@ -1,5 +1,7 @@
 package io.proofofdeletion.sample.guard;
 
+import javax.sql.DataSource;
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.proofofdeletion.sample.PodProperties;
 import jakarta.annotation.PreDestroy;
@@ -32,6 +34,10 @@ public class GuardDatabase {
         Flyway.configure().dataSource(pool).locations("classpath:db/guard").load().migrate();
         jdbc = JdbcClient.create(pool);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(pool));
+    }
+
+    DataSource dataSource() {
+        return pool;
     }
 
     public JdbcClient jdbc() {

@@ -18,11 +18,16 @@ public class Markers {
 
     private static final Pattern MARKER = Pattern.compile("podm[0-9a-f]{20}");
 
-    private final long seed;
+    private final String seed;
     private final Map<String, Integer> owners = new ConcurrentHashMap<>();
 
     public Markers(long seed) {
-        this.seed = seed;
+        this.seed = Long.toString(seed);
+    }
+
+    /** @param run makes the markers of this run unlike those of any other with the same seed */
+    public Markers(long seed, String run) {
+        this.seed = seed + ":" + run;
     }
 
     /** Creates the marker for one field of one user, and remembers whose it is. */

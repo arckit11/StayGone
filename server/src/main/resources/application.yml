@@ -27,3 +27,4 @@ pod:
   open-signup: ${POD_OPEN_SIGNUP:true}
   lease: ${POD_LEASE:15s}
   max-attempts: 3
+  local-alerts: ${POD_LOCAL_ALERTS:false}

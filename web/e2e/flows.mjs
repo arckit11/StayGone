@@ -117,7 +117,51 @@ try {
   check(!mapped.includes("@") && !/podm[0-9a-f]{20}/.test(mapped), "the data map names fields and shows no value");
   await shot(page, "6-data-map");
 
-  await page.getByRole("link", { name: "Members" }).click();
+  // The newest run, from the environment page: a signed report, checked by someone with no account.
+  await page.locator("table").last().getByRole("link").first().click();
+  await page.getByRole("button", { name: "Make a signed report" }).click();
+  await page.getByRole("heading", { name: "What was not covered" }).waitFor();
+  const reported = await page.locator("main").innerText();
+  check(reported.includes("Gone stays gone") || reported.includes("Complete means gone"), "the report lists what broke");
+  await shot(page, "6-report");
+  const download = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download the signed report" }).click();
+  const signed = readFileSync(await (await download).path(), "utf8");
+  const stranger = await open();
+  await stranger.goto(`${server}/#/verify`);
+  await stranger.getByLabel("Or paste it").fill(signed);
+  await stranger.getByRole("button", { name: "Check signature" }).click();
+  await stranger.getByRole("status").filter({ hasText: /^Valid/ }).waitFor();
+  check(true, "a downloaded report verifies without signing in");
+  await stranger.getByLabel("Or paste it").fill(signed.replace("BROKEN", "PASSED"));
+  await stranger.getByRole("button", { name: "Check signature" }).click();
+  await stranger.getByRole("status").filter({ hasText: /^Not valid/ }).waitFor();
+  check(true, "an altered report does not verify");
+
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByLabel("Webhook address").fill("http://169.254.169.254/");
+  await page.getByRole("button", { name: "Add webhook" }).click();
+  await page.getByRole("alert").filter({ hasText: "not allowed" }).waitFor();
+  check(true, "a webhook to the machine's own metadata is refused");
+
+  // A CI job, with the runner from above doing the work: the guarded design passes, a single delete does not.
+  await page.getByLabel("Token name").fill("ci");
+  await page.getByRole("button", { name: "Make token" }).click();
+  const token = await page.getByTestId("ci-token").innerText();
+  const ci = (mode) =>
+    spawnSync("python3", [join(root, "ci/pod_ci.py"), "--scenarios", "1", "--mode", mode, "--users", "100",
+      "--deletes", "20", "--timeout-minutes", "5"], {
+      env: { ...process.env, POD_SERVER: server, POD_TOKEN: token },
+      encoding: "utf8",
+      timeout: 360_000,
+    });
+  for (const [mode, status] of [["guarded", 0], ["normal", 1]]) {
+    const job = ci(mode);
+    check(job.status === status, `the CI plugin exits ${status} for ${mode} mode (got ${job.status})`);
+    if (job.status !== status) console.log(job.stdout + job.stderr);
+  }
+  await shot(page, "6-settings");
+
   await page.getByLabel("Member's email").fill(auditorEmail);
   await page.getByRole("combobox", { name: "Role" }).selectOption("AUDITOR");
   await page.getByRole("button", { name: "Add member" }).click();

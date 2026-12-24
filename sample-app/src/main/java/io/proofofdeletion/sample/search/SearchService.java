@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import io.proofofdeletion.sample.PodProperties;
-import io.proofofdeletion.sample.guard.DeletionLedger;
+import io.proofofdeletion.sample.guard.Ledger;
 import org.springframework.stereotype.Service;
 
 /** AI search over one user's tickets, returning the retrieved passages. */
@@ -17,10 +17,10 @@ public class SearchService {
     private final AnswerCache cache;
     private final VectorStore vectors;
     private final ModelClient model;
-    private final DeletionLedger ledger;
+    private final Ledger ledger;
     private final PodProperties properties;
 
-    SearchService(AnswerCache cache, VectorStore vectors, ModelClient model, DeletionLedger ledger,
+    SearchService(AnswerCache cache, VectorStore vectors, ModelClient model, Ledger ledger,
                   PodProperties properties) {
         this.cache = cache;
         this.vectors = vectors;
@@ -39,26 +39,15 @@ public class SearchService {
         }
         List<String> retrieved = vectors.search(userId, model.embed(question));
         List<String> answer = model.compose(question, retrieved);
-        cache.put(userId, question, answer);
+        if (!properties.uses("write-then-check")) {
+            cache.put(userId, question, answer);
+            return new Answer(answer, false);
+        }
         // Write, then check. Checking before the write is not enough: the deletion can land in between.
-        if (properties.uses("write-then-check") && erasedOrUnknown(userId)) {
-            return new Answer(List.of(), false);
-        }
-        return new Answer(answer, false);
-    }
-
-    /** Removes what was just cached if the user has been erased, or if the ledger cannot say. */
-    private boolean erasedOrUnknown(UUID userId) {
-        boolean erased;
-        try {
-            erased = ledger.isErased(userId);
-        } catch (RuntimeException e) {
-            cache.delete(userId);
-            throw e;
-        }
-        if (erased) {
-            cache.delete(userId);
-        }
-        return erased;
+        boolean kept = ledger.checkedWrite(List.of(userId), () -> {
+            cache.put(userId, question, answer);
+            return userId;
+        }, cache::delete);
+        return new Answer(kept ? answer : List.of(), false);
     }
 }

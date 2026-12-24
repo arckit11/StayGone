@@ -192,6 +192,7 @@ export function RunView({ workspace, id, finding }: { workspace: Workspace; id: 
   const detail = useResource<{ run: Run; findings: Finding[] }>(`${path}?state=${run?.state ?? ""}`);
   const scenarios = useResource<Scenario[]>("/api/scenarios");
   const cancel = useAction();
+  const report = useAction();
 
   if (detail.error && !run) {
     return <Problem message={detail.error} />;
@@ -276,7 +277,7 @@ export function RunView({ workspace, id, finding }: { workspace: Workspace; id: 
             )}
           </dl>
           {findings.length === 0 ? (
-            <p>No rule was broken.{run.scenario !== 10 && " Rule 4, legal holds, is tested by scenario 10."}</p>
+            <p>No rule was broken.{run.scenario < 10 && " Rule 4, legal holds, is tested by scenario 10."}</p>
           ) : (
             <div className="scroll">
               <table>
@@ -307,6 +308,22 @@ export function RunView({ workspace, id, finding }: { workspace: Workspace; id: 
           )}
         </section>
       )}
+
+      {["PASSED", "BROKEN", "INVALID"].includes(run.state) && workspace.role !== "AUDITOR" && (
+        <button
+          className="quiet"
+          disabled={report.busy}
+          onClick={() =>
+            report.run(async () => {
+              const made = await post<{ id: string }>(`${path}/report`);
+              window.location.hash = `#/reports/${made.id}`;
+            })
+          }
+        >
+          Make a signed report
+        </button>
+      )}
+      <Problem message={report.error} />
 
       <StoreStates events={events.filter((e) => e.attempt === run.attempt)} />
       <section className="card">

@@ -1,4 +1,4 @@
-"""The consumer's side of the guard: ask the deletion ledger and the legal holds, and open sealed events.
+"""The consumer's side of the guard: the library's deletion ledger, plus this app's legal holds and sealed events.
 
 The layout of wrapped keys and sealed payloads is that of SubjectKeys.java: 12-byte IV, then AES-GCM ciphertext
 and tag, with the user ID as additional authenticated data.
@@ -7,6 +7,7 @@ import base64
 
 import psycopg
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pod_guard import DeletionLedger
 
 
 class Guard:
@@ -14,6 +15,7 @@ class Guard:
         self._dsn = dsn
         self._master = AESGCM(base64.b64decode(master_key))
         self._connection = None
+        self.ledger = DeletionLedger(dsn)
 
     def _one(self, sql: str, *params):
         try:
@@ -25,7 +27,7 @@ class Guard:
             raise
 
     def is_erased(self, user_id: str) -> bool:
-        return self._one("SELECT 1 FROM deletion_ledger WHERE subject_id = %s", user_id) is not None
+        return self.ledger.is_erased(user_id)
 
     def is_held(self, user_id: str) -> bool:
         return self._one("""SELECT 1 FROM legal_hold

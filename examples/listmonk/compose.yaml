@@ -1,0 +1,38 @@
+# listmonk (https://github.com/knadh/listmonk), an open-source mailing list app, as a second app to test.
+# Set up as its own installation guide describes, on ports that stay clear of the sample app's stack.
+name: pod-listmonk
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: listmonk
+      POSTGRES_PASSWORD: listmonk
+      POSTGRES_DB: listmonk
+    ports: ["127.0.0.1:46910:5432"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "listmonk"]
+      interval: 2s
+      retries: 30
+
+  app:
+    image: listmonk/listmonk:v6.2.0
+    command: [sh, -c, "./listmonk --install --idempotent --yes --config '' && ./listmonk --upgrade --yes --config '' && ./listmonk --config ''"]
+    environment:
+      LISTMONK_app__address: 0.0.0.0:9000
+      LISTMONK_db__host: db
+      LISTMONK_db__port: 5432
+      LISTMONK_db__user: listmonk
+      LISTMONK_db__password: listmonk
+      LISTMONK_db__database: listmonk
+      LISTMONK_db__ssl_mode: disable
+      # A throwaway test instance: these are created on the first start only.
+      LISTMONK_ADMIN_USER: admin
+      LISTMONK_ADMIN_PASSWORD: pod-test-password
+      LISTMONK_ADMIN_API_USER: pod
+    ports: ["127.0.0.1:46911:9000"]
+    mem_limit: 256m
+    depends_on:
+      db:
+        condition: service_healthy

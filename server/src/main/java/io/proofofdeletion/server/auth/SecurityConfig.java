@@ -5,6 +5,8 @@ import java.util.UUID;
 
 import io.proofofdeletion.server.agent.RunnerAuthFilter;
 import io.proofofdeletion.server.agent.Runners;
+import io.proofofdeletion.server.ci.CiAuthFilter;
+import io.proofofdeletion.server.ci.CiTokens;
 import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -58,22 +60,27 @@ class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, Runners runners, SecurityContextRepository contexts)
+    SecurityFilterChain security(HttpSecurity http, Runners runners, CiTokens tokens,
+                                 SecurityContextRepository contexts)
             throws Exception {
         http.securityContext(context -> context.securityContextRepository(contexts))
                 .csrf(csrf -> {
                     csrf.spa();
-                    csrf.ignoringRequestMatchers("/api/runner/**");
+                    // Neither uses the session cookie, so there is nothing for another site to ride on.
+                    csrf.ignoringRequestMatchers("/api/runner/**", "/api/ci/**", "/api/public/**");
                 })
                 .addFilterBefore(new RunnerAuthFilter(runners), AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new CiAuthFilter(tokens), AnonymousAuthenticationFilter.class)
                 .headers(headers -> headers.contentSecurityPolicy(policy -> policy.policyDirectives(
                         "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                                 + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")))
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
-                        .requestMatchers("/api/signup", "/api/login", "/api/session", "/api/runner/register")
+                        .requestMatchers("/api/signup", "/api/login", "/api/session", "/api/runner/register",
+                                "/api/public/**")
                         .permitAll()
                         .requestMatchers("/api/runner/**").hasRole("RUNNER")
+                        .requestMatchers("/api/ci/**").hasRole("CI")
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().permitAll())
                 .exceptionHandling(errors -> errors

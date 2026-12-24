@@ -8,9 +8,10 @@ failure scenarios and a command-line report. Release 0.2 adds the platform aroun
 workspaces and roles, a web app, and a runner that collects jobs from the server. Release 0.3 widens what is covered:
 ten scenarios; PostgreSQL, Kafka, Redis and Qdrant plus pgvector, MongoDB, Elasticsearch, S3 storage and Chroma; a
 mapping assistant that suggests which fields hold personal data; and a test of what an AI search still says about
-erased users.
+erased users. Release 0.4 adds protection: guard libraries for Java and Python, testing of an app of your own,
+watch mode for production, alerts, a CI plugin and signed reports.
 
-The runner can test only the sample app so far.
+**[Test your own app](docs/connect.md):** describe it in one file; no code changes.
 
 ## Run it
 
@@ -35,6 +36,10 @@ Run `./pod build` again after changing any source, with the agent stopped.
 
 Owners manage members, engineers run tests, auditors only read. A member must have signed up before being added.
 
+From a finished run you can make a **signed report**, which anyone can check without an account at
+http://127.0.0.1:47080/#/verify. **Settings** holds webhooks, told when a test breaks a rule or an erased user is
+found again, and tokens that let CI queue runs.
+
 ### In the terminal, without the server
 
 ```bash
@@ -56,6 +61,28 @@ Other options:
 
 Exit status is 0 when every run was valid, 2 when any run was invalid, and 1 with `--fail-on-violation` when a rule
 was broken. Reports are written to `results/`.
+
+### Your own app
+
+```bash
+./pod test --app pod.yaml                                  # create fake users, delete some, read every store
+./pod watch add --app pod.yaml id=4711                     # remember a user you have erased
+./pod watch run --app pod.yaml --every 3600 --send         # look for them; reads only
+```
+
+[docs/connect.md](docs/connect.md) has the file format and a worked example with listmonk.
+
+### Keep erased users from returning
+
+[guard-java](guard-java) and [guard-python](guard-python) hold the reusable parts of the guarded design: a ledger of
+erased IDs, a checked write, a filter for event consumers and a restore gate. The sample app and its indexer use them.
+
+```java
+var ledger = new DeletionLedger(guardDataSource);          // a database of its own, not restored with the app's
+ledger.record(userId);                                     // first, before removing anything
+new CheckedWrite(ledger).write(userId,
+        () -> cache.put(userId, answer), () -> cache.delete(userId));
+```
 
 ### Find personal data
 
@@ -153,8 +180,9 @@ Also measured: [what the AI search still says about erased users](docs/leak-resu
 
 ## What a report proves
 
-That in these runs, with these faults, the stores in use did or did not hold an erased user's data, up to three
-seconds after the run ended. It does not cover other stores, other faults or later times, or backups except as
-scenario 8 restores one, and it is not a legal certificate.
+That in one run, with the fault named, the stores listed did or did not hold an erased user's data, up to three
+seconds after the run ended. It does not cover other stores, other faults or later times, or backups except as the
+restore scenario uses one, and it is not a legal certificate. A signature shows that the server signed the report and
+that it has not been altered, not that the runner or the app behaved honestly.
 
 How the harness works, what each number means and what is left for later releases: [docs/design.md](docs/design.md).

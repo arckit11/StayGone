@@ -1,7 +1,7 @@
 package io.proofofdeletion.sample.deletion;
 
 import io.proofofdeletion.sample.PodProperties;
-import io.proofofdeletion.sample.guard.DeletionLedger;
+import io.proofofdeletion.sample.guard.Ledger;
 import io.proofofdeletion.sample.guard.LegalHolds;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,12 +17,12 @@ class Resweeper {
 
     private static final Logger log = LoggerFactory.getLogger(Resweeper.class);
 
-    private final DeletionLedger ledger;
+    private final Ledger ledger;
     private final LegalHolds holds;
     private final DeletionSteps steps;
     private final PodProperties properties;
 
-    Resweeper(DeletionLedger ledger, LegalHolds holds, DeletionSteps steps, PodProperties properties) {
+    Resweeper(Ledger ledger, LegalHolds holds, DeletionSteps steps, PodProperties properties) {
         this.ledger = ledger;
         this.holds = holds;
         this.steps = steps;

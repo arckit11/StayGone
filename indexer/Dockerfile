@@ -7,6 +7,7 @@ COPY embed.py ./
 RUN python -c "import embed; embed.model()" && chmod -R a+rX /models
 ENV HF_HUB_OFFLINE=1
 COPY *.py ./
+COPY --from=guard pod_guard ./pod_guard
 USER 10001
 # Kept-alive connections must outlive the caller's (30s in Java), even when a scenario delays the replies: a server
 # that closes first leaves the caller sending on a closed connection.

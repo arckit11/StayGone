@@ -1,0 +1,8 @@
+[
+  {"name": "postgres", "listen": "0.0.0.0:5432",  "upstream": "postgres:5432"},
+  {"name": "guard",    "listen": "0.0.0.0:5433",  "upstream": "postgres:5432"},
+  {"name": "kafka",    "listen": "0.0.0.0:29092", "upstream": "kafka:9092"},
+  {"name": "redis",    "listen": "0.0.0.0:6379",  "upstream": "redis:6379"},
+  {"name": "qdrant",   "listen": "0.0.0.0:6333",  "upstream": "qdrant:6333"},
+  {"name": "model",    "listen": "0.0.0.0:8000",  "upstream": "indexer:8000"}
+]

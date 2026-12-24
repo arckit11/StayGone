@@ -1,0 +1,45 @@
+spring:
+  application.name: sample-app
+  threads.virtual.enabled: true
+  datasource:
+    url: ${APP_DB_URL:jdbc:postgresql://localhost:46432/app}
+    username: ${DB_USER:pod}
+    password: ${DB_PASSWORD:pod}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 5000
+      initialization-fail-timeout: 30000
+  flyway:
+    locations: classpath:db/app
+    baseline-on-migrate: true   # the database already holds the test-environment marker
+    baseline-version: "0"
+  data.redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:46379}
+    timeout: 3s
+    connect-timeout: 3s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:46092}
+    producer:
+      acks: all
+      properties:
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+        max.block.ms: 5000
+server.tomcat.threads.max: 200
+management.endpoints.web.exposure.include: health
+pod:
+  mode: ${DELETION_MODE:guarded}
+  disabled-guards: ${DISABLED_GUARDS:}
+  test-hooks: ${TEST_HOOKS:false}
+  qdrant-url: ${QDRANT_URL:http://localhost:46333}
+  model-url: ${MODEL_URL:http://localhost:46081}
+  guard:
+    url: ${GUARD_DB_URL:jdbc:postgresql://localhost:46432/guard}
+    username: ${DB_USER:pod}
+    password: ${DB_PASSWORD:pod}
+    master-key: ${GUARD_MASTER_KEY}
+  deletion-deadline: 90s
+  resweep-interval: 60s
+  resweep-window: 10m
+  cache-ttl: 1h

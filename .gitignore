@@ -1,0 +1,7 @@
+target/
+__pycache__/
+results/
+.env
+*.log
+.idea/
+*.iml

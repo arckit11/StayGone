@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds and runs the proof of deletion harness against the bundled sample app.
+#
+#   ./pod build                   compile, test, and build the two container images
+#   ./pod run [options]           run scenarios and print the report (./pod run --help for the options)
+#   ./pod down                    remove the test stack and its data
+#
+# Needs Linux, Java 21, Maven and Docker.
+set -euo pipefail
+root=$(cd "$(dirname "$0")" && pwd)
+compose=(docker compose -f "$root/deploy/compose.yaml")
+
+case "${1:-}" in
+    build)
+        mvn -q -B -f "$root/pom.xml" package
+        "${compose[@]}" build -q
+        ;;
+    run)
+        [[ -f $root/runner/target/runner.jar && -f $root/sample-app/target/sample-app.jar ]] || "$root/pod" build
+        cd "$root"
+        exec java -Dpod.repository="$root" -jar runner/target/runner.jar "$@"
+        ;;
+    down)
+        "${compose[@]}" down -v
+        ;;
+    *)
+        sed -n '2,8p' "$0" | cut -c3- >&2
+        exit 64
+        ;;
+esac

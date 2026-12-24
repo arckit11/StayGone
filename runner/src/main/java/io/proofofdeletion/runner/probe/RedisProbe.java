@@ -1,0 +1,55 @@
+package io.proofofdeletion.runner.probe;
+
+import java.util.Map;
+import java.util.Set;
+
+import io.proofofdeletion.runner.Markers;
+import redis.clients.jedis.Jedis;
+import redis.clients.jedis.params.ScanParams;
+
+/** Every key and value in Redis. */
+public class RedisProbe implements Probe {
+
+    private final String host;
+    private final int port;
+
+    public RedisProbe(String host, int port) {
+        this.host = host;
+        this.port = port;
+    }
+
+    @Override
+    public String store() {
+        return "redis";
+    }
+
+    @Override
+    public Map<Integer, Set<String>> read(Markers markers) {
+        var found = Probe.empty();
+        try (var redis = new Jedis(host, port)) {
+            var all = new ScanParams().count(500);
+            String cursor = ScanParams.SCAN_POINTER_START;
+            do {
+                var page = redis.scan(cursor, all);
+                for (String key : page.getResult()) {
+                    String record = key + " " + value(redis, key);
+                    Probe.file(found, markers, record, record);
+                }
+                cursor = page.getCursor();
+            } while (!cursor.equals(ScanParams.SCAN_POINTER_START));
+        }
+        return found;
+    }
+
+    private static String value(Jedis redis, String key) {
+        return switch (redis.type(key)) {
+            case "string" -> String.valueOf(redis.get(key));
+            case "hash" -> new java.util.TreeMap<>(redis.hgetAll(key)).toString();
+            case "list" -> redis.lrange(key, 0, -1).toString();
+            case "set" -> new java.util.TreeSet<>(redis.smembers(key)).toString();
+            case "zset" -> redis.zrange(key, 0, -1).toString();
+            case "none" -> "";   // expired between the scan and the read
+            default -> throw new IllegalStateException("A Redis type this probe cannot read, at key " + key);
+        };
+    }
+}

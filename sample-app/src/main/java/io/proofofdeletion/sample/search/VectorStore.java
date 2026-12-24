@@ -9,6 +9,7 @@ import java.util.UUID;
 import io.proofofdeletion.sample.PodProperties;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 
@@ -19,7 +20,13 @@ import tools.jackson.databind.JsonNode;
 @Component
 public class VectorStore {
 
-    private static final String PREFIX = "tickets";
+    private static final String LIVE = "tickets";
+
+    /**
+     * The live collection, and the one a model migration fills. Named here, and not asked for, so that a delete is
+     * sent in one request: one that needs an answer first could never be applied with its reply lost.
+     */
+    private static final List<String> COLLECTIONS = List.of(LIVE, "tickets_v2");
 
     private final RestClient http;
 
@@ -28,7 +35,7 @@ public class VectorStore {
     }
 
     public List<String> search(UUID userId, List<Double> vector) {
-        JsonNode result = post(PREFIX, "/query", Map.of("query", vector, "filter", ofUser(userId), "limit", 5,
+        JsonNode result = post(LIVE, "/query", Map.of("query", vector, "filter", ofUser(userId), "limit", 5,
                 "with_payload", true));
         var passages = new ArrayList<String>();
         result.path("result").path("points")
@@ -39,7 +46,7 @@ public class VectorStore {
     /** The nearest passages from any user's tickets, each with whose it is. */
     public List<Passage> searchAll(List<Double> vector) {
         var passages = new ArrayList<Passage>();
-        post(PREFIX, "/query", Map.of("query", vector, "limit", 5, "with_payload", true))
+        post(LIVE, "/query", Map.of("query", vector, "limit", 5, "with_payload", true))
                 .path("result").path("points").forEach(point -> passages.add(new Passage(
                         UUID.fromString(point.path("payload").path("user_id").asString()),
                         point.path("payload").path("text").asString())));
@@ -50,27 +57,31 @@ public class VectorStore {
     }
 
     public void delete(UUID userId) {
-        for (String collection : collections()) {
-            post(collection, "/delete?wait=true", Map.of("filter", ofUser(userId)));
+        for (String collection : COLLECTIONS) {
+            try {
+                post(collection, "/delete?wait=true", Map.of("filter", ofUser(userId)));
+            } catch (HttpClientErrorException.NotFound e) {
+                // No such collection, so nothing of anyone's to remove.
+            }
         }
     }
 
-    private List<String> collections() {
-        var names = new ArrayList<String>();
-        http.get().uri("/collections").retrieve().body(JsonNode.class).path("result").path("collections")
-                .forEach(collection -> names.add(collection.path("name").asString()));
-        return names.stream().filter(name -> name.startsWith(PREFIX)).toList();
-    }
-
     public long count(UUID userId) {
-        return collections().stream()
-                .mapToLong(collection -> post(collection, "/count", Map.of("filter", ofUser(userId), "exact", true))
-                        .path("result").path("count").asLong())
-                .sum();
+        long points = 0;
+        for (String collection : COLLECTIONS) {
+            try {
+                points += post(collection, "/count", Map.of("filter", ofUser(userId), "exact", true))
+                        .path("result").path("count").asLong();
+            } catch (HttpClientErrorException.NotFound e) {
+                // As above.
+            }
+        }
+        return points;
     }
 
     private JsonNode post(String collection, String path, Object body) {
-        return http.post().uri("/collections/" + collection + "/points" + path).contentType(MediaType.APPLICATION_JSON).body(body)
+        return http.post().uri("/collections/" + collection + "/points" + path)
+                .contentType(MediaType.APPLICATION_JSON).body(body)
                 .retrieve().body(JsonNode.class);
     }
 

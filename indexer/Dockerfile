@@ -8,4 +8,7 @@ RUN python -c "import embed; embed.model()" && chmod -R a+rX /models
 ENV HF_HUB_OFFLINE=1
 COPY *.py ./
 USER 10001
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+# Kept-alive connections must outlive the caller's (30s in Java), even when a scenario delays the replies: a server
+# that closes first leaves the caller sending on a closed connection.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "75", \
+     "--log-level", "warning"]

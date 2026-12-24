@@ -119,8 +119,9 @@ covers for each. `second-sweep` was not tried again against scenarios 7 to 10.
   time, through a test-only endpoint.
 - **The restore gate runs on every start** of the app, before it serves anything, because it cannot tell from inside
   whether its database was restored. It skips users under a hold.
-- **Normal and retrying modes delete from every `tickets` collection that exists**, including one a migration is
-  filling. Scenario 9 therefore shows the copy that writes after the deletion, not a forgotten collection.
+- **Every mode deletes from both Qdrant collections**, the live one and the one a migration fills. Scenario 9
+  therefore shows the copy that writes after the deletion, not a forgotten collection. The app names them rather than
+  asking for the list, so that a delete is a single request whose reply can be lost, which scenario 5 needs.
 - **The support search and its shared answer cache** exist for the leak test. A shared answer can hold several
   users' text under a key that names none of them, so guarded mode records whose text went into each.
 

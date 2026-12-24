@@ -40,6 +40,15 @@ should turn the model on: recall goes from 36% to 86%.
 
 The full lists are in [mistakes.json](../assistant/eval/mistakes.json).
 
+## On the sample app
+
+Run against the live stores, with sample values, `./pod map` suggests 3 of 42 fields: name, email and phone in the
+`users` table. It misses the ticket text in every store that holds a copy of it. With `--model` it suggests 16,
+including the ticket text in PostgreSQL, Kafka, Qdrant, MongoDB, Elasticsearch, S3 and Chroma. For an app like this
+one, where the personal data that matters is free text copied into many stores, the model is worth its false alarms.
+
+This is one small app written alongside the assistant, so it is an illustration and not part of the measurement.
+
 ## How far to trust these numbers
 
 - **One person's labels, and not a person's.** The labels were written by Claude, the AI model that also wrote the

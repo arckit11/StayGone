@@ -1,6 +1,6 @@
 // The web app in a real browser, against the running platform and test stack, with a real runner.
 // Run "../pod build" and "../pod server" first. Uses the installed Chrome. Screenshots go to POD_SHOTS.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -97,6 +97,26 @@ try {
   check(!record.includes("@") && record.trim().length > 0, "the failure screen names a record, with no email address");
   await shot(page, "5-failure");
 
+  // The stores still hold the run's users, so there is something for the assistant to look at.
+  const map = spawnSync(join(root, "pod"), ["map", "--send"], {
+    env: { ...process.env, POD_HOME: home },
+    encoding: "utf8",
+    timeout: 180_000,
+  });
+  check(map.status === 0 && map.stdout.includes("Sent the field names"), "pod map sends its suggestions");
+  if (map.status !== 0) console.log(map.stderr.split("\n").slice(-10).join("\n"));
+  await page.getByRole("link", { name: "Overview" }).click();
+  await page.getByRole("link", { name: "staging" }).click();
+  const email = page.locator("table.data-map tr").filter({ hasText: "postgres" }).filter({
+    has: page.getByRole("cell", { name: "email", exact: true }),
+  });
+  await email.first().getByRole("button", { name: "Confirm" }).click();
+  await email.first().getByRole("cell", { name: "confirmed" }).waitFor();
+  check(true, "a suggested field can be confirmed");
+  const mapped = await page.locator("table.data-map").innerText();
+  check(!mapped.includes("@") && !/podm[0-9a-f]{20}/.test(mapped), "the data map names fields and shows no value");
+  await shot(page, "6-data-map");
+
   await page.getByRole("link", { name: "Members" }).click();
   await page.getByLabel("Member's email").fill(auditorEmail);
   await page.getByRole("combobox", { name: "Role" }).selectOption("AUDITOR");
@@ -111,10 +131,16 @@ try {
   await auditor.getByRole("link", { name: "staging" }).click();
   await auditor.getByRole("heading", { name: "Runs" }).waitFor();
   check((await auditor.getByRole("button", { name: "Queue run" }).count()) === 0, "an auditor cannot start a run");
+  await auditor.locator("table.data-map").waitFor();
+  check((await auditor.getByRole("button", { name: /^(Confirm|Reject)$/ }).count()) === 0,
+    "an auditor reads the data map and cannot decide");
 
   await page.setViewportSize({ width: 390, height: 800 });
   await page.getByRole("link", { name: "Overview" }).click();
   await page.getByRole("link", { name: "staging" }).click();
+  await page.locator("table.data-map").waitFor();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(wide <= 0, `the environment screen fits a phone (${wide}px too wide)`);
   await page.locator("table").last().getByRole("link").first().click();
   await page.getByRole("heading", { name: "Result" }).waitFor();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

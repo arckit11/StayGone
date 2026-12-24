@@ -126,7 +126,8 @@ database passwords are public. Change all three before putting it on a network.
 
 ## First results
 
-One seed, 500 users a run, 50 deleted, on 24 December 2026. All 18 runs were valid.
+All ten scenarios in all three modes, against all nine stores: one seed, 500 users a run, 50 deleted, on 24 December
+2026. All 30 runs were valid.
 
 | Scenario | normal | retrying | guarded |
 |---|---|---|---|
@@ -134,8 +135,12 @@ One seed, 500 users a run, 50 deleted, on 24 December 2026. All 18 runs were val
 | 2. Replay | 50 came back | 50 came back | held |
 | 3. Slow reader | 50 came back | 50 came back | held |
 | 4. Engine killed | some left behind, never complete | held in live stores | held |
-| 5. Reply lost | reported failure, data gone | held in live stores | held |
+| 5. Reply lost | reported failure, later copies left behind | held in live stores | held |
 | 6. Store unreachable | reported failure, data left behind | held in live stores | held |
+| 7. Dead letter retried | 50 came back | 50 came back | held |
+| 8. Backup restored | 50 came back | 50 came back | held |
+| 9. Model migration | 50 came back | 50 came back | held |
+| 10. Hold halfway | 25 held users lost data | 25 held users lost data | held |
 
 Both unguarded modes also leave erased users' events readable in Kafka, which breaks rule 1 wherever they report
 complete.
@@ -143,10 +148,13 @@ complete.
 **This is a smoke result, not the benchmark.** It is one seed per cell, so do not quote a percentage from it. The
 release 1.0 benchmark uses 20 seeds.
 
+Also measured: [what the AI search still says about erased users](docs/leak-results.md), and
+[how well the mapping assistant finds personal data](docs/mapping-results.md).
+
 ## What a report proves
 
-That in these runs, with these faults, the four stores did or did not hold an erased user's data, up to three seconds
-after the run ended. It does not cover other stores, other faults, later times or backups, and it is not a legal
-certificate.
+That in these runs, with these faults, the stores in use did or did not hold an erased user's data, up to three
+seconds after the run ended. It does not cover other stores, other faults or later times, or backups except as
+scenario 8 restores one, and it is not a legal certificate.
 
 How the harness works, what each number means and what is left for later releases: [docs/design.md](docs/design.md).

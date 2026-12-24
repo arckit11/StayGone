@@ -9,12 +9,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import io.proofofdeletion.runner.agent.Agent;
 import io.proofofdeletion.runner.scenario.Scenario;
 
 public final class Main {
 
     private static final String USAGE = """
-            Usage: pod run [options]
+            Usage: pod agent [--register TOKEN --server URL]   collect runs from the server
+                   pod run [options]                           run here and print the report
               --mode normal|retrying|guarded|all     (default all)
               --scenario 1..6|all, or a list 1,3     (default all)
               --seed N                               first seed (default 1)
@@ -33,6 +35,87 @@ public final class Main {
 
     public static void main(String[] arguments) throws IOException {
         System.setProperty("org.slf4j.simpleLogger.defaultLogLevel", "error");
+        var args = new ArrayList<>(Arrays.asList(arguments));
+        String command = args.isEmpty() ? "" : args.removeFirst();
+        var home = Home.open();
+        switch (command) {
+            case "run" -> run(home, args);
+            case "agent" -> agent(home, args);
+            case "watchdog" -> Watchdog.watch(home);
+            default -> usage();
+        }
+    }
+
+    private static Settings settings() {
+        return Settings.bundled(Path.of(System.getProperty("pod.repository", ".")).toAbsolutePath());
+    }
+
+    private static void agent(Home home, List<String> args) throws IOException {
+        String token = null;
+        String server = "http://127.0.0.1:47080";
+        while (!args.isEmpty()) {
+            String option = args.removeFirst();
+            if (args.isEmpty()) {
+                usage();
+            }
+            switch (option) {
+                case "--register" -> token = args.removeFirst();
+                case "--server" -> server = args.removeFirst().replaceAll("/+$", "");
+                default -> usage();
+            }
+        }
+        if (token != null) {
+            Agent.register(home, server, token);
+        }
+        var one = home.tryLock("agent.lock")
+                .orElseThrow(() -> new IllegalStateException("An agent is already running on this machine"));
+        var settings = settings();
+        try (var kafka = new KafkaControl(settings.kafka())) {
+            var stack = new Stack(settings, kafka);
+            stack.startStores();
+            removeFaultsOnExit(settings, stack);
+            var run = new Run(home, settings, stack, kafka);
+            Agent.serve(home, (job, events) -> {
+                // The bundled stores can serve one run at a time, from here or from "pod run".
+                Home.Held held = null;
+                try {
+                    while ((held = Home.tryLockStack(settings).orElse(null)) == null) {
+                        events.checkStillOurs();
+                        Await.sleep(java.time.Duration.ofSeconds(1));
+                    }
+                    var directory = home.file("runs").resolve((String) job.get("directory"));
+                    Files.createDirectories(directory);
+                    var scenario = Scenario.all().stream().filter(s -> s.number() == (int) job.get("scenario"))
+                            .findFirst().orElseThrow();
+                    return run.execute(new Run.Options((String) job.get("mode"), scenario, (long) job.get("seed"),
+                            (int) job.get("users"), (int) job.get("deletes"), (String) job.get("disabledGuards"),
+                            null), directory, events);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                } finally {
+                    if (held != null) {
+                        held.close();
+                    }
+                }
+            });
+        } finally {
+            one.close();
+        }
+    }
+
+    /**
+     * Ctrl-C skips the finally blocks of a run. A runner killed outright leaves this undone, and the watchdog does
+     * it instead.
+     */
+    private static void removeFaultsOnExit(Settings settings, Stack stack) {
+        var toxiproxy = new Toxiproxy(settings.toxiproxyUrl(), Events.unheard());
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            stack.unpause("indexer");
+            toxiproxy.reset();
+        }));
+    }
+
+    private static void run(Home home, List<String> args) throws IOException {
         String mode = "all";
         String scenarios = "all";
         long seed = 1;
@@ -43,10 +126,6 @@ public final class Main {
         String brokenProbe = null;
         boolean failOnViolation = false;
 
-        var args = new ArrayList<>(Arrays.asList(arguments));
-        if (args.isEmpty() || !args.removeFirst().equals("run")) {
-            usage();
-        }
         while (!args.isEmpty()) {
             String option = args.removeFirst();
             if (option.equals("--fail-on-violation")) {
@@ -78,28 +157,26 @@ public final class Main {
             usage();
         }
 
-        var settings = Settings.bundled(Path.of(System.getProperty("pod.repository", ".")).toAbsolutePath());
+        var settings = settings();
+        var held = Home.tryLockStack(settings).orElse(null);
+        if (held == null) {
+            throw new IllegalStateException("Another run is using the stores; wait for it to finish");
+        }
         var results = Path.of("results", LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
         Files.createDirectories(results);
         var all = new ArrayList<RunResult>();
         try (var kafka = new KafkaControl(settings.kafka())) {
             var stack = new Stack(settings, kafka);
             stack.startStores();
-            // Ctrl-C skips the finally blocks of a run; no fault may outlive the runner that switched it on.
-            // (A runner killed outright leaves them until the next run; the watchdog arrives in release 0.2.)
-            var toxiproxy = new Toxiproxy(settings.toxiproxyUrl());
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                stack.unpause("indexer");
-                toxiproxy.reset();
-            }));
-            var run = new Run(settings, stack, kafka);
+            removeFaultsOnExit(settings, stack);
+            var run = new Run(home, settings, stack, kafka);
             for (long s = seed; s < seed + seeds; s++) {
                 for (var scenario : chosen) {
                     for (var each : modes) {
                         var directory = results.resolve(each + "-s" + scenario.number() + "-seed" + s);
                         Files.createDirectories(directory);
                         var result = run.execute(new Run.Options(each, scenario, s, users, delete,
-                                String.join(",", disabled), brokenProbe), directory);
+                                String.join(",", disabled), brokenProbe), directory, Events.unheard());
                         Files.writeString(directory.resolve("run.json"),
                                 Http.JSON.writerWithDefaultPrettyPrinter().writeValueAsString(result));
                         System.out.print(Report.run(result));

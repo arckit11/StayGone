@@ -5,3 +5,5 @@ results/
 *.log
 .idea/
 *.iml
+node_modules/
+web/dist/

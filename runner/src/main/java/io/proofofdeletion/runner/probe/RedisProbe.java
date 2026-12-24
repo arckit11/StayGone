@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.Set;
 
 import io.proofofdeletion.runner.Markers;
+import io.proofofdeletion.runner.Redact;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.params.ScanParams;
 
@@ -33,7 +34,7 @@ public class RedisProbe implements Probe {
                 var page = redis.scan(cursor, all);
                 for (String key : page.getResult()) {
                     String record = key + " " + value(redis, key);
-                    Probe.file(found, markers, record, record);
+                    Probe.file(found, markers, record, Probe.record("key " + Redact.ids(key), record));
                 }
                 cursor = page.getCursor();
             } while (!cursor.equals(ScanParams.SCAN_POINTER_START));

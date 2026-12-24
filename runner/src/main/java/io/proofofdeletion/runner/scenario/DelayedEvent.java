@@ -20,7 +20,7 @@ class DelayedEvent implements Scenario {
 
     @Override
     public void run(RunContext run) {
-        run.stack().pause("indexer");
+        run.pause("indexer");
         try {
             Parallel.forEach(run.deleted(), 16, user -> run.app().createTicket(user.id(),
                     "late " + run.markers().plant(user.index(), "late-subject"),
@@ -32,9 +32,8 @@ class DelayedEvent implements Scenario {
             run.deleteAll();
             run.awaitTerminal(Duration.ofSeconds(8));   // an engine that waits for consumers cannot finish yet
         } finally {
-            run.stack().unpause("indexer");
+            run.unpause("indexer");
         }
-        run.note("indexer resumed");
         run.awaitIndexerCaughtUp();
         run.awaitTerminal(RunContext.FINISH_WITHIN);
     }

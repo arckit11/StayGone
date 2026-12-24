@@ -1,0 +1,29 @@
+spring:
+  application.name: pod-server
+  mvc.problemdetails.enabled: true   # so that a refusal says why
+  threads.virtual.enabled: true
+  datasource:
+    # The application's own role: no superuser, no BYPASSRLS, so row-level security always applies to it.
+    url: ${POD_DB_URL:jdbc:postgresql://localhost:47432/pod}
+    username: pod_server_app
+    password: ${POD_DB_APP_PASSWORD:pod-app-local}
+    hikari.maximum-pool-size: 20
+  flyway:
+    url: ${POD_DB_URL:jdbc:postgresql://localhost:47432/pod}
+    user: ${POD_DB_OWNER:pod_owner}
+    password: ${POD_DB_OWNER_PASSWORD:pod-owner-local}
+    placeholders:
+      app_password: ${POD_DB_APP_PASSWORD:pod-app-local}
+server:
+  port: ${POD_PORT:47080}
+  servlet.session:
+    timeout: 12h
+    cookie:
+      http-only: true
+      same-site: strict
+      secure: ${POD_SECURE_COOKIE:false}   # set true behind HTTPS
+management.endpoints.web.exposure.include: health
+pod:
+  open-signup: ${POD_OPEN_SIGNUP:true}
+  lease: ${POD_LEASE:15s}
+  max-attempts: 3

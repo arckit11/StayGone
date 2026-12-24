@@ -31,11 +31,11 @@ public class RunContext {
     private final List<Observation> observations = new ArrayList<>();
     private final Map<Integer, Instant> askedAt = new ConcurrentHashMap<>();
     private final Map<Integer, Duration> timeToComplete = new ConcurrentHashMap<>();
-    private final List<String> history = new ArrayList<>();
-    private final Instant started = Instant.now();
+    private final Events events;
 
     RunContext(App app, Stack stack, Toxiproxy toxiproxy, KafkaControl kafka, List<Probe> probes, Markers markers,
-               List<User> deleted) {
+               List<User> deleted, Events events) {
+        this.events = events;
         this.app = app;
         this.stack = stack;
         this.toxiproxy = toxiproxy;
@@ -70,8 +70,38 @@ public class RunContext {
         return deleted;
     }
 
-    public synchronized void note(String event) {
-        history.add("+%.1fs %s".formatted(Duration.between(started, Instant.now()).toMillis() / 1000.0, event));
+    public void note(String what) {
+        events.checkStillOurs();
+        events.emit(Events.ACTION, null, what);
+    }
+
+    public void pause(String service) {
+        events.checkStillOurs();
+        stack.pause(service);
+        events.emit(Events.FAULT_ON, service, "the " + service + " is paused");
+    }
+
+    public void unpause(String service) {
+        stack.unpause(service);
+        events.emit(Events.FAULT_OFF, service, "the " + service + " is resumed");
+    }
+
+    public void stop(String service) {
+        events.checkStillOurs();
+        stack.stop(service);
+        events.emit(Events.FAULT_ON, service, "the " + service + " is stopped");
+    }
+
+    public void start(String service) {
+        stack.start(service);
+        events.emit(Events.FAULT_OFF, service, "the " + service + " is started again");
+    }
+
+    /** Arms the sample app's failpoint: it halts just after this step of this user's deletion. */
+    public void crashAfter(String step, User user) {
+        events.checkStillOurs();
+        app.crashAfter(step, user.id());
+        events.emit(Events.FAULT_ON, "app", "the app will halt after step \"" + step + "\"");
     }
 
     public void delete(User user) {
@@ -107,6 +137,7 @@ public class RunContext {
 
     /** Reads the app's statuses, then every store. */
     public Observation observe(String when) {
+        events.checkStillOurs();
         var states = states();
         var observation = new Observation(when, states, Snapshot.take(probes, markers));
         observations.add(observation);
@@ -114,7 +145,9 @@ public class RunContext {
         observation.snapshot().stores().forEach((store, users) -> summary.put(store,
                 (int) deleted.stream().filter(user -> users.containsKey(user.index())).count()));
         long complete = states.values().stream().filter(App.COMPLETE::equals).count();
-        note("observed (" + when + "): " + complete + " complete; erased users still found " + summary);
+        events.emit(Events.OBSERVATION, null,
+                "observed (" + when + "): " + complete + " complete; erased users still found " + summary,
+                Map.of("when", when, "complete", complete, "deleted", deleted.size(), "found", summary));
         return observation;
     }
 
@@ -126,6 +159,7 @@ public class RunContext {
         long end = System.nanoTime() + limit.toNanos();
         long seenComplete = -1;
         while (true) {
+            events.checkStillOurs();
             var states = states();
             boolean all = states.values().stream().allMatch(App::isTerminal);
             long complete = states.values().stream().filter(App.COMPLETE::equals).count();
@@ -150,15 +184,17 @@ public class RunContext {
         if (!felt) {
             throw new InvalidRun("The fault was not felt: " + what);
         }
-        note("fault felt: " + what);
+        events.emit(Events.FAULT_FELT, null, "fault felt: " + what);
     }
 
     List<Observation> observations() {
         return observations;
     }
 
-    List<String> history() {
-        return history;
+    Map<Integer, String> subjects() {
+        var subjects = new java.util.HashMap<Integer, String>();
+        deleted.forEach(user -> subjects.put(user.index(), Redact.hash(user.id())));
+        return subjects;
     }
 
     Map<Integer, Duration> timeToComplete() {

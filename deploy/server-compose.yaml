@@ -1,0 +1,39 @@
+# The platform itself: the server and its database. Separate from compose.yaml, which is the system under test.
+# For a single machine: everything listens on 127.0.0.1, and the default passwords are only fit for that.
+name: pod-server
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: pod
+      POSTGRES_USER: pod_owner
+      POSTGRES_PASSWORD: ${POD_DB_OWNER_PASSWORD:-pod-owner-local}
+    volumes:
+      - data:/var/lib/postgresql
+    ports: ["127.0.0.1:47432:5432"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pod_owner -d pod"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: pod-server
+    restart: unless-stopped
+    environment:
+      POD_DB_URL: jdbc:postgresql://db:5432/pod
+      POD_DB_OWNER_PASSWORD: ${POD_DB_OWNER_PASSWORD:-pod-owner-local}
+      POD_DB_APP_PASSWORD: ${POD_DB_APP_PASSWORD:-pod-app-local}
+      POD_OPEN_SIGNUP: ${POD_OPEN_SIGNUP:-true}
+    ports: ["127.0.0.1:47080:47080"]
+    mem_limit: 512m
+    depends_on:
+      db: {condition: service_healthy}
+
+volumes:
+  data:

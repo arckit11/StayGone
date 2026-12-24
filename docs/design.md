@@ -1,4 +1,4 @@
-# Release 0.1: how it works, and where it differs from the plan
+# How it works, and where it differs from the plan
 
 ## Parts
 
@@ -6,8 +6,10 @@
 |---|---|---|
 | Sample app | `sample-app/` | Support tickets with AI search (Java 21, Spring Boot). Holds the reference deletion engine. |
 | Indexer | `indexer/` | Python service: consumes ticket events, writes embeddings to Qdrant, answers embed and compose calls. |
-| Runner | `runner/` | Command-line harness: seeds users, breaks things, reads every store, judges. Shares no code with the app. |
+| Runner | `runner/` | Command-line harness, or an agent that takes jobs from the server: seeds users, breaks things, reads every store, judges. Shares no code with the app. |
 | Stack | `deploy/` | PostgreSQL, Kafka, Redis, Qdrant and Toxiproxy, all on 127.0.0.1 in the 46xxx port range. |
+| Server | `server/` | Java 21, Spring Boot and its own PostgreSQL: accounts, workspaces, run queue, results. Ports 47080 and 47432. |
+| Web app | `web/` | React and TypeScript, served by the server. |
 
 The app reaches every store through Toxiproxy. The runner reads each store directly, so a fault never blinds it.
 
@@ -87,16 +89,63 @@ guard covers the same case. No scenario yet fails for the lack of either one alo
 - **Embeddings are a hashed bag of words**, not a model. Whether a point exists does not depend on search quality.
   The AI leak test in 0.3 needs a real model.
 
+## The platform (release 0.2)
+
+### Keeping workspaces apart
+
+- Every workspace table has PostgreSQL Row-Level Security. The server connects as a role that is not a superuser,
+  cannot bypass it and owns no table, and refuses to start otherwise.
+- Each transaction names its workspace; with none named, the tables look empty.
+- Foreign keys carry the workspace ID too, because key checks are not subject to the policies.
+- The few lookups that must cross workspaces (finding a runner, finding expired leases) are database functions that
+  return only what is needed.
+- A non-member gets 404, not 403, so an ID does not reveal that something exists.
+
+### Server and runner
+
+- The runner only makes outbound calls, and keeps every password.
+- A runner registers once with a token that lasts an hour, and then signs each request with its own Ed25519 key.
+  The server signs each job. A job names a built-in scenario and bounded numbers, nothing that can be executed.
+- A claimed run has a 15s lease, renewed by heartbeat. When it lapses the run is marked interrupted and queued
+  again, up to three attempts, then abandoned. A runner that loses its lease, or cannot reach the server for a
+  whole lease, abandons the run and removes its faults.
+- Events carry the run, the attempt and a sequence number. The runner keeps each until the server confirms it, and
+  the server ignores repeats.
+- Before upload, IDs are hashed and email addresses and data values removed. A finding names where a record was
+  found, never what it held. The "user 68" in a timeline is a fake user's position in the run.
+
+### The watchdog
+
+Before its first fault the runner writes a lease file and starts a small process in a session of its own. If the
+file is not renewed for 6s, the watchdog removes every Toxiproxy fault, unpauses the indexer and starts the app and
+indexer. In `check_0_2.py` the faults were gone 6 to 7s after a `kill -9`.
+
+It is a process on the runner's machine, not a container beside the proxy. Whatever kills both, such as a reboot,
+leaves faults on until the next run, which starts by removing them.
+
+### Where 0.2 differs from the plan
+
+| Plan | What is built |
+|---|---|
+| Watchdog beside the proxy | A detached process on the runner's machine, described above. |
+| Settings: members, roles, CI tokens, alert channels | Members and roles. Tokens and alerts come with CI and watch mode in 0.4. |
+| Scenario library screen | The scenarios are listed where a run is started. |
+| App setup with a data map | Runner status and the stores it reaches. The data map is 0.3. |
+
+Also worth knowing: sign-ins are held in memory, so restarting the server signs everyone out. Members are added by
+the email of an existing account; there are no invitations. Actions are written to an audit log that has no screen
+yet. Only one runner at a time can use a stack on one machine.
+
 ## Not in this release
 
 | Item | Status |
 |---|---|
 | Restoring the backup (scenario 8) and the restore gate | 0.3. The backup is taken and counted as kept, not restored. |
 | Rule 4, holds | The engine checks for a hold, but no scenario places one (scenario 10, 0.3). Reported as "not tested". |
-| Fault expiry watchdog | 0.2. A runner that exits or gets Ctrl-C cleans up; one killed outright leaves faults on until the next run. |
 | `artifact` table | Not needed while every store can be cleared by user ID. Needed once chunks or shared cache entries exist. |
 | Dead-letter topic | The indexer retries the same event until it succeeds. Scenario 7 (0.3) adds the dead-letter path. |
-| Job signing, server, web app | 0.2. |
+| Connecting an app other than the sample app | 0.3 (data map and mapping assistant). |
+| Load test of 5,000 events a second | 1.0. No throughput figure is claimed. |
 | Time until a returned copy was removed, cost to normal requests | Needed for the 1.0 benchmark. |
 
 ## Known limits of the guarded mode

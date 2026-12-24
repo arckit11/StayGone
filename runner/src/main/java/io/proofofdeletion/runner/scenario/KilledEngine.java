@@ -26,11 +26,11 @@ class KilledEngine implements Scenario {
         // One user per step: the app dies just after that step of that user's deletion.
         for (int i = 0; i < steps.size(); i++) {
             var victim = run.deleted().get(i);
-            run.app().crashAfter(steps.get(i), victim.id());
+            run.crashAfter(steps.get(i), victim);
             run.delete(victim);
             boolean died = Await.within(Duration.ofSeconds(30), () -> !run.stack().isRunning("app"));
             run.requireFelt(died, "the app died after step \"" + steps.get(i) + "\"");
-            run.stack().start("app");
+            run.start("app");
             run.stack().awaitApp();
         }
         run.delete(run.deleted().subList(steps.size(), run.deleted().size()));

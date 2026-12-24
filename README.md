@@ -4,20 +4,39 @@ Does deleted user data come back? This project deletes users from an app while t
 slow readers, crashes, lost replies, outages), then reads every store itself to see what is there.
 
 Release 0.1 is the core: a sample app that copies user data into PostgreSQL, Kafka, Redis and Qdrant, a deletion
-engine with three modes, six failure scenarios and a command-line report.
+engine with three modes, six failure scenarios and a command-line report. Release 0.2 adds the platform around it: a
+server with logins, workspaces and roles, a web app, and a runner that collects jobs from the server.
+
+The runner can drive only the sample app so far. Connecting your own app needs the data map, which is release 0.3.
 
 ## Run it
 
-You need Linux, Java 21, Maven and Docker with Compose. Allow about 3 GB of free memory.
+You need Linux, Java 21, Maven, Node 24 and Docker with Compose. Allow about 3 GB of free memory.
 
 ```bash
-./pod build                                   # compile, run the unit tests, build the images
-./pod run --users 100 --delete 20             # all six scenarios in all three modes, small
-./pod run                                     # the same with 500 users a run, deleting 50
-./pod down                                    # remove the stack and its data
+./pod build                                   # compile, test, build the web app and the images
+./pod server                                  # start the server and web app
 ```
 
-Run `./pod build` again after changing any source.
+Run `./pod build` again after changing any source, with the agent stopped.
+
+### In the browser
+
+1. Open http://127.0.0.1:47080 and create an account.
+2. Add an app, then a **test** environment, then a runner in that environment.
+3. Copy the `./pod agent --server … --register …` command it shows, and run it in a terminal. Leave it running;
+   next time `./pod agent` is enough.
+4. Choose a scenario and mode, and queue the run. The run screen shows each step and fault as it happens, what every
+   store still holds, and for each broken rule the likely cause, a suggested fix and where the record was found.
+
+Owners manage members, engineers run tests, auditors only read. A member must have signed up before being added.
+
+### In the terminal, without the server
+
+```bash
+./pod run --users 100 --delete 20             # all six scenarios in all three modes, small
+./pod run                                     # the same with 500 users a run, deleting 50
+```
 
 Other options:
 
@@ -32,8 +51,33 @@ Other options:
 Exit status is 0 when every run was valid, 2 when any run was invalid, and 1 with `--fail-on-violation` when a rule
 was broken. Reports are written to `results/`.
 
+### Stop it
+
+```bash
+./pod down                                    # stop everything; accounts and results are kept
+./pod down --data                             # stop everything and delete the server's data too
+```
+
+Stop a running `./pod agent` with Ctrl-C first.
+
 The runner **erases all data** in the stack before each run. It refuses to start unless the app database holds the
 test-environment marker table that `deploy/postgres-init` creates.
+
+## Check it
+
+```bash
+./scripts/check_0_2.py                        # kill -9 the runner mid-fault; read across workspaces
+cd web && npm run e2e                         # the web app in Chrome, with a real runner
+```
+
+Both need `./pod server` running, take a few minutes, and use the test stack, so stop your own agent first. They
+leave a few `@example.test` accounts on the server.
+
+`check_0_2.py` is the release 0.2 "done when" test: killing the runner mid-run leaves no fault active, and one
+workspace cannot read another's data.
+
+This setup is for one machine. The server has no HTTPS, anyone who can reach it can sign up, and the default
+database passwords are public. Change all three before putting it on a network.
 
 ## The three deletion modes
 

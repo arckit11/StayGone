@@ -39,7 +39,7 @@ public class PostgresProbe implements Probe {
                      var rows = statement.executeQuery("SELECT t::text FROM \"" + table + "\" t")) {
                     while (rows.next()) {
                         String row = rows.getString(1);
-                        Probe.file(found, markers, row, table + " " + row);
+                        Probe.file(found, markers, row, Probe.record("table " + table, row));
                     }
                 }
             }

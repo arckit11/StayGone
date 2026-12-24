@@ -1,0 +1,132 @@
+package io.proofofdeletion.runner.agent;
+
+import java.security.GeneralSecurityException;
+import java.security.KeyPairGenerator;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiFunction;
+
+import io.proofofdeletion.runner.Await;
+import io.proofofdeletion.runner.Causes;
+import io.proofofdeletion.runner.Events;
+import io.proofofdeletion.runner.Home;
+import io.proofofdeletion.runner.Http;
+import io.proofofdeletion.runner.Redact;
+import io.proofofdeletion.runner.RunResult;
+
+/** Collects jobs from the server, runs them beside the stores, and reports back with values removed. */
+public final class Agent {
+
+    /** The kinds of store this runner reaches. Addresses and passwords stay here. */
+    private static final List<String> STORES = List.of("postgres", "redis", "qdrant", "kafka");
+
+    private Agent() {
+    }
+
+    /** Swaps a single-use token for an identity, and saves it. */
+    public static void register(Home home, String server, String token) {
+        try {
+            var keys = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+            var response = Http.send("POST", server + "/api/runner/register", Map.of("token", token,
+                    "publicKey", Base64.getEncoder().encodeToString(keys.getPublic().getEncoded())),
+                    Duration.ofSeconds(10));
+            if (!response.ok()) {
+                throw new IllegalStateException("Registration refused: " + response.body());
+            }
+            var answer = response.json();
+            new Identity(server, answer.path("runnerId").asString(),
+                    Base64.getEncoder().encodeToString(keys.getPrivate().getEncoded()),
+                    answer.path("serverPublicKey").asString(), answer.path("leaseSeconds").asLong()).save(home);
+            System.out.println("Registered with " + server + ". Identity saved in " + home.directory());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** @param execute runs a job's scenario, reporting into the events given */
+    public static void serve(Home home, BiFunction<Map<String, Object>, Events, RunResult> execute) {
+        var identity = Identity.load(home).orElseThrow(() -> new IllegalStateException(
+                "Not registered yet: create a runner in the web app and use --register"));
+        var server = new Server(identity);
+        System.out.println("Waiting for runs from " + identity.server());
+        while (true) {
+            try {
+                if (!collect(server, identity, execute)) {
+                    Await.sleep(Duration.ofSeconds(2));
+                }
+            } catch (RuntimeException e) {
+                System.err.println(e.getMessage());
+                Await.sleep(Duration.ofSeconds(5));
+            }
+        }
+    }
+
+    private static boolean collect(Server server, Identity identity,
+                                   BiFunction<Map<String, Object>, Events, RunResult> execute) {
+        var response = server.post("/api/runner/claim", Map.of("stores", STORES));
+        if (response.status() == 204) {
+            return false;
+        }
+        if (!response.ok()) {
+            throw new IllegalStateException("The server refused this runner: " + response.status());
+        }
+        String text = response.json().path("job").asString();
+        if (!server.signed(text, response.json().path("signature").asString())) {
+            throw new IllegalStateException("Refusing a job that the server did not sign");
+        }
+        var job = Job.parse(text, identity.runnerId());
+        System.out.println("Run " + job.runId() + ": scenario " + job.scenario() + ", " + job.mode()
+                + " (attempt " + job.attempt() + ")");
+        try (var outbound = new Outbound(server, job, identity.leaseSeconds())) {
+            var fields = new LinkedHashMap<String, Object>();
+            fields.put("scenario", job.scenario());
+            fields.put("mode", job.mode());
+            fields.put("seed", job.seed());
+            fields.put("users", job.users());
+            fields.put("deletes", job.deletes());
+            fields.put("disabledGuards", job.disabledGuards());
+            fields.put("directory", job.runId() + "-" + job.attempt());
+            try {
+                var result = execute.apply(fields, outbound.events());
+                outbound.finish(upload(job, result));
+                System.out.println("Run " + job.runId() + " finished: " + state(result));
+            } catch (Events.Abandoned e) {
+                System.out.println("Run " + job.runId() + " abandoned: " + e.getMessage());
+            }
+        }
+        return true;
+    }
+
+    private static String state(RunResult result) {
+        return !result.valid() ? "INVALID" : result.findings().isEmpty() ? "PASSED" : "BROKEN";
+    }
+
+    private static Map<String, Object> upload(Job job, RunResult result) {
+        var findings = new ArrayList<Map<String, Object>>();
+        for (var finding : result.findings()) {
+            var explanation = Causes.explain(result.scenario(), finding.rule(), finding.store());
+            var examples = finding.examples().stream().map(example -> Map.of(
+                    "subject", result.subjects().getOrDefault(example.user(), "another user"),
+                    "record", Redact.clean(example.record()),
+                    "when", example.when())).toList();
+            findings.add(Map.of("rule", finding.rule().number, "title", finding.rule().title, "store",
+                    finding.store(), "usersAffected", finding.users().size(), "cause", explanation.cause(),
+                    "fix", explanation.fix(), "examples", examples));
+        }
+        var summary = new LinkedHashMap<String, Object>();
+        summary.put("cameBack", result.cameBack());
+        summary.put("leftBehind", result.leftBehind());
+        summary.put("keptInLog", result.keptInLog());
+        summary.put("unfinished", result.unfinished());
+        summary.put("keptInBackup", result.keptInBackup());
+        summary.put("medianSecondsToComplete", result.medianSecondsToComplete());
+        summary.put("seconds", result.seconds());
+        summary.put("invalidReason", result.invalidReason() == null ? null : Redact.clean(result.invalidReason()));
+        return Map.of("leaseToken", job.leaseToken(), "state", state(result), "findings", findings,
+                "summary", summary);
+    }
+}

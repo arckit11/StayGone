@@ -4,9 +4,11 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import io.proofofdeletion.runner.Http;
 import io.proofofdeletion.runner.Markers;
+import io.proofofdeletion.runner.Redact;
 import tools.jackson.databind.JsonNode;
 
 /** Every point in every Qdrant collection. */
@@ -48,7 +50,10 @@ public class QdrantProbe implements Probe {
             JsonNode result = response.json().path("result");
             for (JsonNode point : result.path("points")) {
                 String record = collection + " " + point.path("id").asString() + " " + point.path("payload");
-                Probe.file(found, markers, record, record);
+                var fields = new TreeSet<String>(point.path("payload").propertyNames());
+                String location = "collection " + collection + ", point "
+                        + Redact.hash(point.path("id").asString()) + ", fields " + String.join(", ", fields);
+                Probe.file(found, markers, record, Probe.record(location, record));
             }
             offset = result.path("next_page_offset");
         } while (offset != null && !offset.isNull() && !offset.isMissingNode());

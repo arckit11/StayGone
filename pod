@@ -1,30 +1,75 @@
 #!/usr/bin/env bash
-# Builds and runs the proof of deletion harness against the bundled sample app.
+# Builds and runs proof of deletion: the platform (server and web app) and the runner beside the sample app.
 #
-#   ./pod build                   compile, test, and build the two container images
-#   ./pod run [options]           run scenarios and print the report (./pod run --help for the options)
-#   ./pod down                    remove the test stack and its data
+#   ./pod build                   compile, test, and build the web app and container images
+#   ./pod server                  start the server and web app on http://127.0.0.1:47080
+#   ./pod agent [--register T]    collect runs from the server and execute them
+#   ./pod run [options]           run scenarios here, without a server (./pod run --help)
+#   ./pod down                    stop everything; the server keeps its accounts and results
+#   ./pod down --data             stop everything and delete the server's data too
 #
-# Needs Linux, Java 21, Maven and Docker.
+# Needs Linux, Java 21, Maven, Node 24 and Docker.
 set -euo pipefail
 root=$(cd "$(dirname "$0")" && pwd)
-compose=(docker compose -f "$root/deploy/compose.yaml")
+stack=(docker compose -f "$root/deploy/compose.yaml")
+server=(docker compose -f "$root/deploy/server-compose.yaml")
+home=${POD_HOME:-$HOME/.pod}
+
+build() {
+    (cd "$root/web" && npm ci --no-audit --no-fund >/dev/null && npm run --silent build)
+    mvn -q -B -f "$root/pom.xml" package
+    "${stack[@]}" build -q
+    "${server[@]}" build -q
+}
+
+runner() {
+    [[ -f $root/runner/target/runner.jar && -f $root/sample-app/target/sample-app.jar ]] || build
+    cd "$root"
+    exec java -Dpod.repository="$root" -Dpod.jar="$root/runner/target/runner.jar" -jar runner/target/runner.jar "$@"
+}
+
+# The watchdog outlives runners on purpose; stop ours when the stack goes. Checked, so that a reused process ID
+# never gets something else killed.
+stop_watchdog() {
+    local pid
+    pid=$(cat "$home/watchdog.pid" 2>/dev/null) || return 0
+    if grep -qa 'watchdog.jar.watchdog' "/proc/$pid/cmdline" 2>/dev/null; then
+        kill "$pid"
+    fi
+}
 
 case "${1:-}" in
     build)
-        mvn -q -B -f "$root/pom.xml" package
-        "${compose[@]}" build -q
+        build
         ;;
-    run)
-        [[ -f $root/runner/target/runner.jar && -f $root/sample-app/target/sample-app.jar ]] || "$root/pod" build
-        cd "$root"
-        exec java -Dpod.repository="$root" -jar runner/target/runner.jar "$@"
+    server)
+        [[ -f $root/server/target/server.jar ]] || build
+        "${server[@]}" up -d --wait db
+        "${server[@]}" up -d server
+        for _ in $(seq 60); do
+            curl -sf -m 2 http://127.0.0.1:47080/actuator/health >/dev/null && break
+            sleep 1
+        done
+        curl -sf -m 2 http://127.0.0.1:47080/actuator/health >/dev/null || {
+            "${server[@]}" logs --tail 30 server >&2
+            exit 1
+        }
+        echo "Server and web app: http://127.0.0.1:47080"
+        ;;
+    agent | run)
+        runner "$@"
         ;;
     down)
-        "${compose[@]}" down -v
+        stop_watchdog
+        "${stack[@]}" down -v
+        if [[ ${2:-} == --data ]]; then
+            "${server[@]}" down -v
+        else
+            "${server[@]}" down
+        fi
         ;;
     *)
-        sed -n '2,8p' "$0" | cut -c3- >&2
+        sed -n '2,11p' "$0" | cut -c3- >&2
         exit 64
         ;;
 esac

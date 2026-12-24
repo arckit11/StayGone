@@ -12,6 +12,13 @@ public interface Probe {
 
     String store();
 
+    /** Separates a record's location, which may be reported, from its content, which may not. */
+    char CONTENT = '\0';
+
+    static String record(String location, String content) {
+        return location + CONTENT + content;
+    }
+
     /** Every record holding a planted marker, by the user it belongs to. */
     Map<Integer, Set<String>> read(Markers markers);
 

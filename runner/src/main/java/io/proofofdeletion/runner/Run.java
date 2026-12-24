@@ -34,26 +34,34 @@ public class Run {
     private final Settings settings;
     private final Stack stack;
     private final KafkaControl kafka;
+    private final Home home;
 
-    Run(Settings settings, Stack stack, KafkaControl kafka) {
+    Run(Home home, Settings settings, Stack stack, KafkaControl kafka) {
+        this.home = home;
         this.settings = settings;
         this.stack = stack;
         this.kafka = kafka;
     }
 
-    RunResult execute(Options options, Path directory) {
+    RunResult execute(Options options, Path directory, Events events) {
         var began = System.nanoTime();
-        var toxiproxy = new Toxiproxy(settings.toxiproxyUrl());
+        var toxiproxy = new Toxiproxy(settings.toxiproxyUrl(), events);
         var markers = new Markers(options.seed());
         var app = new App(settings.appUrl());
         var probes = probes(options.brokenProbe());
         RunContext context = null;
+        FaultLease lease = null;
         try {
+            lease = FaultLease.arm(home, settings);
             stack.unpause("indexer");
             toxiproxy.reset();
+            events.emit(Events.PHASE, null, "emptying the stores and starting the app in " + options.mode()
+                    + " mode");
             stack.reset(options.mode(), options.disabledGuards());
+            events.checkStillOurs();
 
             var leftOver = Snapshot.take(probes, markers);
+            events.emit(Events.PHASE, null, "creating " + options.users() + " fake users");
             var users = createUsers(app, markers, options.users());
             awaitIndexed(options.users());
             Parallel.forEach(users, 16, user -> app.search(user.id(), "what did I report?"));
@@ -73,8 +81,10 @@ public class Run {
             var order = new ArrayList<>(users);
             Collections.shuffle(order, new Random(options.seed()));
             var deleted = List.copyOf(order.subList(0, options.delete()));
-            context = new RunContext(app, stack, toxiproxy, kafka, probes, markers, deleted);
-            context.note("baseline: every probe found all " + users.size() + " users");
+            context = new RunContext(app, stack, toxiproxy, kafka, probes, markers, deleted, events);
+            events.emit(Events.PHASE, null, "baseline: every probe found all " + users.size() + " users");
+            events.emit(Events.PHASE, null, "scenario " + options.scenario().number() + ": "
+                    + options.scenario().title());
 
             options.scenario().run(context);
             // Settle, then look once more: late writes are the whole point.
@@ -85,15 +95,23 @@ public class Run {
             var others = new TreeSet<>(everyone);
             others.removeAll(deletedIds);
             var verdict = Judge.judge(deletedIds, others, baseline, context.observations());
-            return RunResult.valid(options, verdict, inBackup(backup, markers, deletedIds), context, began);
+            return RunResult.valid(options, verdict, inBackup(backup, markers, deletedIds), context, events, began);
+        } catch (Events.Abandoned e) {
+            throw e;
         } catch (InvalidRun e) {
-            return RunResult.invalid(options, e.getMessage(), context, began);
+            return RunResult.invalid(options, e.getMessage(), events, began);
         } catch (RuntimeException e) {
-            return RunResult.invalid(options, "The run broke down: " + e, context, began);
+            // A lost lease can surface as whatever it interrupted.
+            events.checkStillOurs();
+            return RunResult.invalid(options, "The run broke down: " + e, events, began);
         } finally {
-            // Whatever happened, leave no fault switched on.
+            // Whatever happened, leave no fault switched on. Only then give up the lease; if removing them fails,
+            // the watchdog tries again.
             stack.unpause("indexer");
             toxiproxy.reset();
+            if (lease != null) {
+                lease.close();
+            }
         }
     }
 

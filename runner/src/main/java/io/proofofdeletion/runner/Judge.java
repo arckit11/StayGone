@@ -1,11 +1,14 @@
 package io.proofofdeletion.runner;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+
+import io.proofofdeletion.runner.probe.Probe;
 
 /** Holds a run's observations against the rules. It sees only what the runner itself read. */
 public final class Judge {
@@ -32,8 +35,14 @@ public final class Judge {
         }
     }
 
-    /** One broken rule in one store, and the users it was broken for. */
-    public record Finding(Rule rule, String store, Set<Integer> users) {
+    private static final int EXAMPLES = 3;
+
+    /** Where one user's data was found: the record's location, never its content. */
+    public record Example(int user, String record, String when) {
+    }
+
+    /** One broken rule in one store, the users it was broken for, and a few examples. */
+    public record Finding(Rule rule, String store, Set<Integer> users, List<Example> examples) {
     }
 
     /**
@@ -71,7 +80,7 @@ public final class Judge {
                     }
                     // Still there when first called complete, or gone then and back now.
                     add(broken, first.holds(store, user) ? Rule.COMPLETE_MEANS_GONE : Rule.GONE_STAYS_GONE,
-                            store, user);
+                            store, user, location(snapshot, store, user), observation.when());
                     if (!RETAINING.contains(store)) {
                         cameBack.add(user);
                     }
@@ -83,7 +92,8 @@ public final class Judge {
         for (int user : others) {
             for (String store : baseline.stores().keySet()) {
                 if (!baseline.records(store, user).equals(end.snapshot().records(store, user))) {
-                    add(broken, Rule.NOBODY_ELSE_TOUCHED, store, user);
+                    add(broken, Rule.NOBODY_ELSE_TOUCHED, store, user, location(end.snapshot(), store, user),
+                            end.when());
                 }
             }
         }
@@ -95,7 +105,7 @@ public final class Judge {
             String state = end.states().getOrDefault(user, App.UNREACHABLE);
             if (!App.isTerminal(state)) {
                 unfinished.add(user);
-                add(broken, Rule.IT_FINISHES, "-", user);
+                add(broken, Rule.IT_FINISHES, "-", user, "the app's status: " + state, end.when());
             }
             for (String store : end.snapshot().stores().keySet()) {
                 if (!end.snapshot().holds(store, user)) {
@@ -123,8 +133,19 @@ public final class Judge {
         return missing;
     }
 
-    private static void add(Map<String, Finding> broken, Rule rule, String store, int user) {
-        broken.computeIfAbsent(rule + "/" + store, key -> new Finding(rule, store, new TreeSet<>()))
-                .users().add(user);
+    private static void add(Map<String, Finding> broken, Rule rule, String store, int user, String record,
+                            String when) {
+        var finding = broken.computeIfAbsent(rule + "/" + store,
+                key -> new Finding(rule, store, new TreeSet<>(), new ArrayList<>()));
+        if (finding.users().add(user) && finding.examples().size() < EXAMPLES) {
+            finding.examples().add(new Example(user, record, when));
+        }
+    }
+
+    private static String location(Snapshot snapshot, String store, int user) {
+        return snapshot.records(store, user).stream().findFirst()
+                .filter(record -> record.indexOf(Probe.CONTENT) >= 0)
+                .map(record -> record.substring(0, record.indexOf(Probe.CONTENT)))
+                .orElse("a record that is no longer there");
     }
 }

@@ -24,5 +24,6 @@
     <modules>
         <module>sample-app</module>
         <module>runner</module>
+        <module>server</module>
     </modules>
 </project>

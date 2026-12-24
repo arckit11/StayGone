@@ -72,9 +72,11 @@ public class KafkaProbe implements Probe {
                     throw new IllegalStateException("Could not read Kafka to the end");
                 }
                 for (var record : consumer.poll(Duration.ofMillis(200))) {
-                    String where = record.topic() + "-" + record.partition() + "@" + record.offset();
-                    Probe.file(found, markers, record.key() + " " + record.value() + " "
-                            + opened(record.value(), keys), where);
+                    String opened = opened(record.value(), keys);
+                    String location = "topic " + record.topic() + ", partition " + record.partition() + ", offset "
+                            + record.offset() + (opened.isEmpty() ? "" : ", sealed with a key that still exists");
+                    Probe.file(found, markers, record.key() + " " + record.value() + " " + opened,
+                            Probe.record(location, ""));
                 }
             }
         }

@@ -20,11 +20,11 @@ class ConsumerReplay implements Scenario {
         run.awaitTerminal(RunContext.FINISH_WITHIN);
         run.awaitIndexerCaughtUp();
 
-        run.stack().stop("indexer");
+        run.stop("indexer");
         run.kafka().rewind();
         long waiting = run.kafka().lag();
         run.requireFelt(waiting >= run.deleted().size(), waiting + " old events were queued to be read again");
-        run.stack().start("indexer");
+        run.start("indexer");
         run.stack().awaitIndexer();
         run.awaitIndexerCaughtUp();
         run.observe("after the replay");

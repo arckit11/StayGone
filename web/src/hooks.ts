@@ -1,22 +1,28 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { get } from "./api";
 
-/** Loads a resource, and reloads it every `every` milliseconds while the page is open. */
+/**
+ * Loads a resource, and reloads it every `every` milliseconds while the page is open. An empty path loads nothing.
+ * An answer to a path no longer asked for is dropped.
+ */
 export function useResource<T>(path: string, every?: number) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState<string>();
+  const [loaded, setLoaded] = useState<{ path: string; data?: T; error?: string }>({ path });
+  const current = useRef(path);
+  current.current = path;
 
   const reload = useCallback(async () => {
+    if (!path) {
+      return;
+    }
     try {
-      setData(await get<T>(path));
-      setError(undefined);
+      const data = await get<T>(path);
+      if (current.current === path) setLoaded({ path, data });
     } catch (e) {
-      setError((e as Error).message);
+      if (current.current === path) setLoaded((was) => ({ ...was, path, error: (e as Error).message }));
     }
   }, [path]);
 
   useEffect(() => {
-    setData(undefined);
     void reload();
     if (!every) {
       return;
@@ -25,7 +31,8 @@ export function useResource<T>(path: string, every?: number) {
     return () => clearInterval(timer);
   }, [reload, every]);
 
-  return { data, error, reload };
+  const fresh = loaded.path === path;
+  return { data: fresh ? loaded.data : undefined, error: fresh ? loaded.error : undefined, reload };
 }
 
 /** Runs a form's action, keeping the refusal to show beside it. */
@@ -52,7 +59,10 @@ export function useRoute() {
   const read = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [route, setRoute] = useState(read);
   useEffect(() => {
-    const changed = () => setRoute(read());
+    const changed = () => {
+      setRoute(read());
+      window.scrollTo(0, 0);
+    };
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);

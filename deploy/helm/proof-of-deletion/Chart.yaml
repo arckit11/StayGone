@@ -1,0 +1,6 @@
+apiVersion: v2
+name: proof-of-deletion
+description: The StayGone server and web app. Runners are installed beside the stores they test, not by this chart.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

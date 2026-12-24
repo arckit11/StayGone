@@ -251,17 +251,47 @@ read reports *unknown*, which does not clear an earlier *returned*.
 | Plan | What is built |
 |---|---|
 | Screens for Watch, Reports and Settings | Watch is a section of the environment screen; Reports and Settings are screens. |
-| Run tests on a schedule | Not built. CI's own scheduler can call the plugin. |
+| Run tests on a schedule | Built in 1.0. |
 | Two runs compared side by side | Not built. |
 | A second app connects using only the documentation | listmonk connects, but the author of the guide wrote its file. Nobody else has tried the guide. |
+
+## Release 1.0
+
+The web app follows the StayGone mockup. Everything on it is counted or read from stored runs.
+
+- **Timelines** are drawn from the runner's readings of the stores during a run. A change is placed where it was first
+  seen. A store's row starts at the reading taken before anything was deleted, which every valid run passes.
+- **Open failures** group a broken rule by environment, scenario and mode, and are open while the latest run of that
+  combination still breaks it. "Does the fix hold?" counts runs of the same scenario in the same environment by mode.
+- **Daily runs** are queued by the server at the chosen time. Nights missed while it was off are not made up.
+- **Alerts** can be chosen by kind: a user returns, a run fails, a runner is silent for ten minutes, a run passes
+  again.
+- [The benchmark](benchmark.md), [the load test](load-test.md), [the security review](security.md),
+  [installing](install.md) and a [Helm chart](../deploy/helm/proof-of-deletion).
+
+### Where the web app differs from the mockup
+
+| Mockup | What is built, and why |
+|---|---|
+| "Recheck now" on Watch | Not there. The runner only calls out, so the server cannot ask it to look. |
+| Choosing the recheck interval and how long to watch in the browser | Shown, not chosen. They belong to the runner, which holds the list. |
+| Alerts by email | Webhooks only. A Slack incoming webhook works. |
+| People listed by name, with "Last active" | By email. Neither a name nor a last visit is recorded. |
+| "Kept until 31 Dec" on Kafka and the backup | "Still in the log" and "Kept in the backup". The runner does not know the retention dates. |
+| "Back at 33.2 s" | The time the runner first saw it, which may be later than when it was written. |
+| `staygone/check@v1` | The action in this repository, at a commit you choose. Nothing is published. |
 
 ## Not in this release
 
 | Item | Status |
 |---|---|
+| The 600-run benchmark | The command is built. The runs have not been made. |
+| A hosted demo | Not set up. It needs a host, HTTPS and restricted outgoing traffic. |
+| A stranger finishing a first run in 30 minutes | Not tried. |
+| Time until a returned copy was removed | Not measured. The runner does not read the stores continuously. |
+| The Helm chart on a cluster | Linted and rendered only. |
 | Fault injection (lost replies, outages, crashes) against a connected app | Its stores are not behind a proxy the runner controls. |
-| Load test of 5,000 events a second | 1.0. No throughput figure is claimed. |
-| Time until a returned copy was removed, cost to normal requests | Needed for the 1.0 benchmark. |
+| Two runs compared side by side | Not built. |
 
 ## Known limits of the guarded mode
 

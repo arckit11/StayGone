@@ -104,7 +104,8 @@ class PlatformTest {
         try (var single = appRole()) {
             var jdbc = JdbcClient.create(single.source);
             for (String table : List.of("workspace", "member", "app", "environment", "runner", "run", "run_event",
-                    "finding", "audit_log", "data_map", "watch_result", "alert_channel", "alert", "ci_token", "report")) {
+                    "finding", "audit_log", "data_map", "watch_result", "alert_channel", "alert", "ci_token", "report",
+                    "schedule")) {
                 assertThat(count(jdbc, table)).as(table + " with no workspace set").isZero();
             }
             jdbc.sql("SELECT set_config('pod.workspace', ?, false)").param(bob.workspace).query(String.class).single();
@@ -347,6 +348,7 @@ class PlatformTest {
             var after = ann.get(watch).json();
             assertThat(after.path("users").asInt()).isEqualTo(2);
             assertThat(after.path("returned").asInt()).isZero();
+            assertThat(after.path("everReturned").asInt()).as("that it came back is not forgotten").isEqualTo(1);
             assertThat(after.path("results").get(0).path("returnedAt").isNull()).as("still on record").isFalse();
             assertThat(bob.get(bob.base() + "/environments/" + environment + "/watch").json().path("users").asInt())
                     .isZero();
@@ -419,6 +421,99 @@ class PlatformTest {
                 false).json().path("valid").asBoolean()).isFalse();
         // Nor is the signature one for a job: the two are signed differently.
         assertThat(Crypto.verify(runner.serverPublicKey, text.getBytes(StandardCharsets.UTF_8), signature)).isFalse();
+    }
+
+    @Test
+    void theDashboardCountsRunsAndOnlyItsOwn() throws Exception {
+        var ann = signUp("Ann's");
+        var bob = signUp("Bob's");
+        String environment = ann.testEnvironment("desk");
+        var runner = runner(ann, environment);
+        for (String state : List.of("BROKEN", "BROKEN", "PASSED")) {
+            String run = ann.queueRun(environment);
+            var job = JSON.readTree(runner.call("/api/runner/claim", Map.of("stores", List.of("postgres"))).json()
+                    .path("job").asString());
+            List<Object> findings = state.equals("BROKEN") ? List.of(Map.of("rule", 2, "title", "Gone stays gone",
+                    "store", "qdrant", "usersAffected", 3, "cause", "c", "fix", "f", "examples", List.of()))
+                    : List.of();
+            var reported = runner.call("/api/runner/runs/" + run + "/result", Map.of(
+                    "leaseToken", job.path("leaseToken").asString(), "state", state,
+                    "summary", Map.of("cameBack", state.equals("BROKEN") ? 3 : 0), "findings", findings));
+            assertThat(reported.status()).as(reported.body()).isEqualTo(200);
+        }
+        var runs = ann.get(ann.base() + "/runs").json();
+        assertThat(runs.get(0).path("number").asInt()).as("numbered in order, newest first").isEqualTo(3);
+        assertThat(runs.get(2).path("number").asInt()).isEqualTo(1);
+
+        // The latest run passed, so nothing is open.
+        var overview = ann.get(ann.base() + "/overview").json();
+        assertThat(overview.path("apps").get(0).path("state").asString()).isEqualTo("PASSED");
+        assertThat(overview.path("failures").size()).isZero();
+        var modes = ann.get(ann.base() + "/runs/" + runs.get(0).path("id").asString() + "/modes").json();
+        assertThat(modes.get(0).path("runs").asInt()).isEqualTo(3);
+        assertThat(modes.get(0).path("broughtBack").asInt()).isEqualTo(2);
+        assertThat(ann.get(ann.base() + "/activity").json().get(0).path("who").asString()).isEqualTo(ann.email);
+        for (String path : List.of("/overview", "/activity", "/alert-events", "/schedules", "/watch")) {
+            assertThat(bob.get(ann.base() + path).status()).as(path).isEqualTo(404);
+        }
+        assertThat(bob.get(bob.base() + "/overview").json().path("apps").size()).isZero();
+    }
+
+    @Test
+    void alertsCanBeChosenAndRunsScheduled() throws Exception {
+        var ann = signUp("Ann's");
+        var reader = signUp("Reader's");
+        String environment = ann.testEnvironment("billing");
+        ann.post(ann.base() + "/members", Map.of("email", reader.email, "role", "AUDITOR"));
+
+        String events = ann.base() + "/alert-events";
+        assertThat(ann.get(events).json().path("events").size()).isEqualTo(2);
+        assertThat(ann.send("PUT", events, Map.of("events", List.of("runner-offline")), true).status())
+                .isEqualTo(204);
+        assertThat(ann.get(events).json().path("events").get(0).asString()).isEqualTo("runner-offline");
+        assertThat(ann.send("PUT", events, Map.of("events", List.of("everything")), true).status()).isEqualTo(400);
+        assertThat(reader.send("PUT", events, Map.of("events", List.of()), true).status()).isEqualTo(403);
+
+        String schedule = ann.base() + "/environments/" + environment + "/schedule";
+        var nightly = Map.of("scenarios", List.of(1, 2), "mode", "guarded", "at", "02:00");
+        assertThat(reader.send("PUT", schedule, nightly, true).status()).isEqualTo(403);
+        assertThat(ann.send("PUT", schedule, Map.of("scenarios", List.of(4), "mode", "guarded", "users", 10,
+                "deletes", 2, "at", "02:00"), true).status()).as("too few for a kill at every step").isEqualTo(400);
+        assertThat(ann.send("PUT", schedule, nightly, true).status()).isEqualTo(204);
+        assertThat(ann.get(ann.base() + "/schedules").json().get(0).path("scenarios").size()).isEqualTo(2);
+
+        // Make it due, and let the scheduler find it.
+        JdbcClient.create(owner()).sql("UPDATE schedule SET next_at = now() - interval '3 days' WHERE environment_id"
+                + " = ?::uuid").param(environment).update();
+        for (int i = 0; i < 80 && ann.get(ann.base() + "/runs").json().size() < 2; i++) {
+            Thread.sleep(500);
+        }
+        Thread.sleep(500);
+        assertThat(ann.get(ann.base() + "/runs").json().size()).as("once, not once for each night missed")
+                .isEqualTo(2);
+        assertThat(Instant.parse(ann.get(ann.base() + "/schedules").json().get(0).path("nextAt").asString()))
+                .isAfter(Instant.now());
+        assertThat(ann.send("DELETE", schedule, null, true).status()).isEqualTo(204);
+    }
+
+    @Test
+    void aCallerCannotGuessWithoutLimitOrSendWithoutLimit() throws Exception {
+        var caller = new Person();
+        caller.get("/api/session");
+        assertThat(caller.send("POST", "/api/public/verify", Map.of("report", "x".repeat(300_000), "signature", "y"),
+                false).status()).isEqualTo(413);
+        String email = UUID.randomUUID() + "@example.test";
+        for (int i = 0; i < 10; i++) {
+            assertThat(caller.post("/api/login", Map.of("email", email, "password", "wrong-password-" + i)).status())
+                    .isEqualTo(401);
+        }
+        assertThat(caller.post("/api/login", Map.of("email", email, "password", "wrong-password")).status())
+                .isEqualTo(429);
+        var ann = signUp("Ann's");
+        for (String address : List.of("http://[fd00:ec2::254]/", "http://100.100.100.200/latest")) {
+            assertThat(ann.post(ann.base() + "/alert-channels", Map.of("url", address)).status()).as(address)
+                    .isEqualTo(400);
+        }
     }
 
     private Runner runner(Person owner, String environment) throws Exception {

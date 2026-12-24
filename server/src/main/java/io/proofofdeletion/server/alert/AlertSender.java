@@ -9,6 +9,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -113,7 +114,18 @@ class AlertSender {
     /** Where the server will and will not post to. */
     static final class Webhooks {
 
+        /** Metadata services that are not on a link-local address: AWS over IPv6, and Alibaba. */
+        private static final Set<InetAddress> METADATA = Set.of(literal("fd00:ec2::254"), literal("100.100.100.200"));
+
         private Webhooks() {
+        }
+
+        private static InetAddress literal(String address) {
+            try {
+                return InetAddress.getByName(address);   // a literal address: nothing is looked up
+            } catch (UnknownHostException e) {
+                throw new IllegalStateException(e);
+            }
         }
 
         /**
@@ -129,7 +141,7 @@ class AlertSender {
             try {
                 for (var address : InetAddress.getAllByName(uri.getHost())) {
                     if (address.isLinkLocalAddress() || address.isAnyLocalAddress() || address.isMulticastAddress()
-                            || address.isLoopbackAddress() && !localAllowed) {
+                            || address.isLoopbackAddress() && !localAllowed || METADATA.contains(address)) {
                         return "that address is not allowed";
                     }
                 }

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds and runs proof of deletion: the platform (server and web app) and the runner beside the sample app.
 #
+#   ./pod doctor                  check this machine has what the build needs
 #   ./pod build                   compile, test, and build the web app and container images
 #   ./pod server                  start the server and web app on http://127.0.0.1:47080
 #   ./pod agent [--register T]    collect runs from the server and execute them
 #   ./pod run [options]           run scenarios here, without a server (./pod run --help)
+#   ./pod bench [options]         the whole benchmark, hours long, going on where it stopped (docs/benchmark.md)
 #   ./pod map [--model] [--send]  suggest which fields in the stores hold personal data
 #   ./pod leak                    ask the AI search about erased users and report what leaks
 #   ./pod test --app FILE         test an app of your own, described by a file (docs/connect.md)
@@ -19,7 +21,30 @@ stack=(docker compose -f "$root/deploy/compose.yaml")
 server=(docker compose -f "$root/deploy/server-compose.yaml")
 home=${POD_HOME:-$HOME/.pod}
 
+# Says everything that is missing at once, not one thing for each attempt.
+doctor() {
+    local missing=0 version
+    say() { echo "  $*" >&2; missing=1; }
+    command -v javac >/dev/null || say "Java 21 JDK: javac is not installed"
+    version=$(javac -version 2>&1 | grep -o '[0-9]\+' | head -1) || true
+    [[ -z $version || $version -ge 21 ]] || say "Java 21 JDK: this is Java $version"
+    command -v mvn >/dev/null || say "Maven: mvn is not installed"
+    version=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null) || true
+    [[ -n $version && $version -ge 22 ]] || say "Node 24 (22 will do): found ${version:-none}"
+    command -v curl >/dev/null || say "curl is not installed"
+    docker compose version >/dev/null 2>&1 || say "Docker with the Compose plugin: not found"
+    docker info >/dev/null 2>&1 || say "Docker is not running, or this user may not use it"
+    version=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null) || true
+    [[ -z $version || $version -ge 4 ]] ||
+        echo "  Note: about ${version} GB of memory is free. Close something, or use POD_STORES=core." >&2
+    if ((missing)); then
+        echo "Install what is listed above, then try again. See docs/install.md." >&2
+        return 1
+    fi
+}
+
 build() {
+    doctor
     (cd "$root/web" && npm ci --no-audit --no-fund >/dev/null && npm run --silent build)
     mvn -q -B -f "$root/pom.xml" package
     "${stack[@]}" build -q
@@ -50,6 +75,9 @@ stop_watchdog() {
 }
 
 case "${1:-}" in
+    doctor)
+        doctor && echo "This machine has what the build needs."
+        ;;
     build)
         build
         ;;
@@ -67,7 +95,7 @@ case "${1:-}" in
         }
         echo "Server and web app: http://127.0.0.1:47080"
         ;;
-    agent | run | map | leak | test | watch)
+    agent | run | bench | map | leak | test | watch)
         runner "$@"
         ;;
     down)
@@ -80,7 +108,7 @@ case "${1:-}" in
         fi
         ;;
     *)
-        sed -n '2,15p' "$0" | cut -c3- >&2
+        sed -n '2,17p' "$0" | cut -c3- >&2
         exit 64
         ;;
 esac

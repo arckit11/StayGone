@@ -213,7 +213,7 @@ The environment then offers the scenarios your file allows. Later, start the run
 `./pod agent --app path/to/pod.yaml`.
 
 In CI you can either run `./pod test --app pod.yaml --fail-on-violation` in the job, which needs no server, or ask
-a server whose runner is already online. For the second, make a token under **Settings → CI tokens** and use the
+a server whose runner is already online. For the second, make a token under **Settings → Check every pull request** and use the
 [GitHub action](../ci/action.yml):
 
 ```yaml
@@ -258,7 +258,7 @@ only a keyed hash of each user, the store and the result. For `--send`, register
 `agent --register` command above, and stop it once it says it is registered. A production environment accepts
 watch results and no test runs.
 
-Webhooks under **Settings → Alert channels** are told when a user is found again.
+Webhooks under **Settings → Alert me when** are told when a user is found again.
 
 ## Limits
 

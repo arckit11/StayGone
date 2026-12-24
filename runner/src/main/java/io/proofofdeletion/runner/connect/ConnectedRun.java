@@ -191,7 +191,7 @@ public class ConnectedRun {
                     options.delete(), "", true, null, verdict.findings(), verdict.cameBack().size(),
                     verdict.leftBehind().size(), verdict.keptInLog().size(), verdict.unfinished().size(), inBackup, 0,
                     0, stores(config), times.isEmpty() ? -1 : times.get(times.size() / 2), seconds(began), subjects,
-                    events.history());
+                    events.history(), -1);
         } catch (Events.Abandoned e) {
             throw e;
         } catch (InvalidRun e) {
@@ -207,7 +207,7 @@ public class ConnectedRun {
     private RunResult invalid(Options options, Scenario scenario, String reason, Events events, long began) {
         return new RunResult(MODE, scenario.number(), scenario.title(), options.seed(), options.users(),
                 options.delete(), "", false, reason, List.of(), 0, 0, 0, 0, 0, 0, 0, stores(config), -1,
-                seconds(began), Map.of(), events.history());
+                seconds(began), Map.of(), events.history(), -1);
     }
 
     private static double seconds(long began) {

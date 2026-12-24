@@ -23,7 +23,7 @@ public class Runs {
 
     public record Run(UUID id, UUID environmentId, int scenario, String mode, long seed, int users, int deletes,
                       String disabledGuards, String state, int attempt, Instant createdAt, Instant startedAt,
-                      Instant finishedAt, JsonNode result) {
+                      Instant finishedAt, JsonNode result, int number) {
 
         public boolean finished() {
             return !state.equals("QUEUED") && !state.equals("RUNNING");
@@ -40,7 +40,7 @@ public class Runs {
 
     private static final String COLUMNS = """
             id, environment_id, scenario, mode, seed, users, deletes, disabled_guards, state, attempt, created_at,
-            started_at, finished_at, result::text
+            started_at, finished_at, result::text, number
             """;
 
     private final JdbcClient jdbc;
@@ -101,7 +101,7 @@ public class Runs {
     private Run run(ResultSet rs) throws SQLException {
         return new Run(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3), rs.getString(4),
                 rs.getLong(5), rs.getInt(6), rs.getInt(7), rs.getString(8), rs.getString(9), rs.getInt(10),
-                instant(rs, 11), instant(rs, 12), instant(rs, 13), tree(rs.getString(14)));
+                instant(rs, 11), instant(rs, 12), instant(rs, 13), tree(rs.getString(14)), rs.getInt(15));
     }
 
     private static Instant instant(ResultSet rs, int column) throws SQLException {

@@ -1,127 +1,182 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { post, type Report, type ReportSummary, type SignedReport, type Workspace } from "../api";
 import { useAction, useResource } from "../hooks";
-import { Problem, State, time } from "../ui";
+import { modeName, scenarioName } from "../scenarios";
+import { date, Head, hour, list, plural, Problem, Result, storeName } from "../ui";
 
-export function Reports({ workspace }: { workspace: Workspace }) {
-  const reports = useResource<ReportSummary[]>(`/api/workspaces/${workspace.id}/reports`);
+export function Reports({ workspace, id }: { workspace: Workspace; id?: string }) {
+  const base = `/api/workspaces/${workspace.id}/reports`;
+  const reports = useResource<ReportSummary[]>(base);
+  const shown = id ?? reports.data?.[0]?.id;
 
   return (
     <>
-      <h1>Reports</h1>
-      <p className="muted">
-        A signed record of one test run. Anyone can <a href="#/verify">check a report's signature</a>.
-      </p>
+      <Head title="Reports">
+        Each report is signed, so anyone you share it with can <a href="#/verify">check that it hasn’t been changed</a>.
+      </Head>
       <Problem message={reports.error} />
-      {reports.data?.length === 0 && <p className="muted">None yet. Make one from a finished run.</p>}
-      {!!reports.data?.length && (
-        <section className="card">
-          <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Made</th>
-                  <th>Scenario</th>
-                  <th>Mode</th>
-                  <th>Outcome</th>
-                </tr>
-              </thead>
-              <tbody>
-                {reports.data.map((r) => (
-                  <tr key={r.id}>
-                    <td>
-                      <a href={`#/reports/${r.id}`}>{time(r.createdAt)}</a>
-                    </td>
-                    <td>{r.scenario}</td>
-                    <td>{r.mode}</td>
-                    <td>
-                      <State state={r.state} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {reports.data?.length === 0 && (
+        <p className="muted">
+          None yet. Make one from a finished run on the <a href="#/live">Live run</a> screen.
+        </p>
+      )}
+      {shown && (
+        <div className="reports">
+          <div>
+            <h2>All reports</h2>
+            <ul className="report-list">
+              {reports.data?.map((r) => (
+                <li key={r.id}>
+                  <a href={`#/reports/${r.id}`} aria-current={r.id === shown}>
+                    <span>
+                      {r.app}, run {r.runNumber}
+                      <small>{date(r.createdAt)}</small>
+                    </span>
+                    <Result state={r.state} />
+                  </a>
+                </li>
+              ))}
+            </ul>
           </div>
-        </section>
+          <Signed key={shown} path={`${base}/${shown}`} id={shown} />
+        </div>
       )}
     </>
   );
 }
 
-export function ReportView({ workspace, id }: { workspace: Workspace; id: string }) {
-  const signed = useResource<SignedReport>(`/api/workspaces/${workspace.id}/reports/${id}`);
+function Signed({ path, id }: { path: string; id: string }) {
+  const signed = useResource<SignedReport>(path);
+  const check = useAction();
+  const [valid, setValid] = useState<boolean>();
   if (!signed.data) {
     return signed.error ? <Problem message={signed.error} /> : <p className="loading">Loading…</p>;
   }
+  const { report, signature, publicKey } = signed.data;
   const file = URL.createObjectURL(new Blob([JSON.stringify(signed.data, null, 2)], { type: "application/json" }));
 
   return (
-    <>
-      <p>
-        <a href="#/reports">← Reports</a>
-      </p>
-      <ReportBody report={JSON.parse(signed.data.report) as Report} />
+    <div>
+      <ReportBody report={JSON.parse(report) as Report}>
+        <div className="panel signature">
+          <div>
+            <strong>Signed by the StayGone server</strong>
+            <code>Ed25519 key …{publicKey.slice(-20)}</code>
+          </div>
+          <button
+            className="quiet"
+            disabled={check.busy}
+            onClick={() =>
+              check.run(async () => {
+                setValid((await post<{ valid: boolean }>("/api/public/verify", { report, signature })).valid);
+              })
+            }
+          >
+            Verify signature
+          </button>
+        </div>
+        <Problem message={check.error} />
+        {valid !== undefined && (
+          <p className={valid ? "" : "bad"} role="status">
+            {valid ? "Valid: this server signed exactly this report." : "Not valid: the report has been altered."}
+          </p>
+        )}
+      </ReportBody>
       <p>
         <a href={file} download={`report-${id}.json`}>
           Download the signed report
-        </a>{" "}
-        · <a href="#/verify">Check a signature</a>
+        </a>
       </p>
-    </>
+    </div>
   );
 }
 
-function ReportBody({ report }: { report: Report }) {
+function ReportBody({ report, children }: { report: Report; children?: ReactNode }) {
+  const { checked, findings, results } = report;
+  const rules = new Set(findings.map((f) => f.rule)).size;
+  const stores = checked.stores ?? [];
+  const failed = [...new Set(findings.map((f) => f.store).filter((s) => s !== "-"))];
+  const clean = stores.filter((s) => !failed.includes(s) && s !== "kafka");
+  const changed = Math.max(0, ...findings.filter((f) => f.rule === 3).map((f) => f.usersAffected));
+  const invalid = report.outcome !== "PASSED" && report.outcome !== "BROKEN";
+
   return (
-    <section className="card">
-      <h2>
-        {report.app} / {report.environment} <State state={report.outcome} />
-      </h2>
-      <p className="muted">
-        Made {time(report.generatedAt)} · run {report.runId}
-      </p>
-      <h2>What was checked</h2>
-      <p>
-        Scenario {report.checked.scenario}, {report.checked.mode} mode, seed {report.checked.seed}:{" "}
-        {report.checked.erased} of {report.checked.fakeUsers} fake users erased.
-        {report.checked.guardsSwitchedOff && ` Guards switched off: ${report.checked.guardsSwitchedOff}.`}
-        <br />
-        Stores: {report.checked.stores?.join(", ") || "none"}. Window: {report.checked.window}.
-      </p>
-      <h2>What was found</h2>
-      {report.findings.length === 0 ? (
-        <p>
-          {report.outcome === "PASSED"
-            ? "No rule was broken."
-            : `Nothing is shown either way: ${report.results.invalidReason ?? "the run was not valid"}.`}
-        </p>
-      ) : (
-        <ul>
-          {report.findings.map((f) => (
-            <li key={`${f.rule}-${f.store}`}>
-              Rule {f.rule}, {f.title}: {f.usersAffected} users
-              {f.store !== "-" && ` in ${f.store}`}. {f.likelyCause}
-            </li>
-          ))}
-        </ul>
-      )}
-      <h2>What was kept</h2>
-      {report.kept.length === 0 ? (
-        <p>Nothing that the run knows of.</p>
-      ) : (
-        <ul>
-          {report.kept.map((k) => (
-            <li key={k}>{k}</li>
-          ))}
-        </ul>
-      )}
-      <h2>What was not covered</h2>
-      <ul>
-        {report.notCovered.map((n) => (
-          <li key={n}>{n}</li>
-        ))}
-      </ul>
-    </section>
+    <div className="paper">
+      <div className="paper-head">
+        <div>
+          <h2>Deletion test report: {report.app}</h2>
+          <div className="muted">
+            {report.runNumber ? `Run ${report.runNumber}, ` : ""}
+            {date(report.generatedAt)}, {hour(report.generatedAt)}, {report.environment}
+          </div>
+        </div>
+        <Result state={report.outcome} cameBack={Number(results.cameBack ?? 0)} />
+      </div>
+      <dl>
+        <div>
+          <dt>Result</dt>
+          <dd>
+            {invalid
+              ? `Nothing is shown either way: ${results.invalidReason ?? "the run was not valid"}.`
+              : rules === 0
+                ? "No rule was broken."
+                : `${rules} of five rules broken.`}
+            {findings.map((f) => (
+              <div key={`${f.rule}-${f.store}`}>
+                Rule {f.rule}, {f.title}: {plural(f.usersAffected, "user")}
+                {f.store !== "-" && ` in ${storeName(f.store)}`}.
+              </div>
+            ))}
+          </dd>
+        </div>
+        <div>
+          <dt>Tested</dt>
+          <dd>
+            {checked.erased} of {checked.fakeUsers} fake users deleted. Scenario:{" "}
+            {scenarioName(Number.parseInt(checked.scenario)).toLowerCase()}.{" "}
+            {modeName(checked.mode)} deletion, seed {checked.seed}. Window: {checked.window}.
+            {checked.guardsSwitchedOff && ` Guards switched off: ${checked.guardsSwitchedOff}.`}
+          </dd>
+        </div>
+        <div>
+          <dt>Erased</dt>
+          <dd>
+            {invalid
+              ? "Nothing is claimed."
+              : [
+                  clean.length ? `No failure found in ${list(clean.map(storeName))}.` : "",
+                  failed.length ? `Deletion failed in ${list(failed.map(storeName))}.` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ") || "No store was reported."}
+          </dd>
+        </div>
+        <div>
+          <dt>Kept, with reason</dt>
+          <dd>{report.kept.length ? report.kept.map((k) => <div key={k}>{k}</div>) : "Nothing that the run knows of."}</dd>
+        </div>
+        <div>
+          <dt>Other users</dt>
+          <dd>
+            {invalid
+              ? "Nothing is claimed."
+              : changed
+                ? `${plural(changed, "user")} who had not asked to be deleted lost or changed data.`
+                : `All ${checked.fakeUsers - checked.erased} unchanged.`}
+          </dd>
+        </div>
+        <div>
+          <dt>Not covered</dt>
+          <dd>
+            {report.notCovered.map((n) => (
+              <div key={n}>{n}</div>
+            ))}
+          </dd>
+        </div>
+      </dl>
+      <p>This is a technical test result. It is not a legal certificate.</p>
+      {children}
+    </div>
   );
 }
 
@@ -152,7 +207,7 @@ export function Verify() {
   return (
     <>
       <h1>Check a report</h1>
-      <form className="card stack" onSubmit={verify}>
+      <form className="panel stack" onSubmit={verify}>
         <label>
           Downloaded report file
           <input
@@ -172,7 +227,7 @@ export function Verify() {
         <button disabled={check.busy}>Check signature</button>
       </form>
       {result && (
-        <p className={result.valid ? "online" : "bad"} role="status">
+        <p className={result.valid ? "" : "bad"} role="status">
           {result.valid
             ? "Valid: this server signed exactly this report, and it has not been altered."
             : "Not valid: this server did not sign this text, or it has been altered."}

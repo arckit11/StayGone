@@ -35,7 +35,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 @RequestMapping("/api")
 class RunController {
 
-    record Detail(Runs.Run run, List<Runs.Finding> findings) {
+    record Detail(Runs.Run run, List<Runs.Finding> findings, String app, String environment) {
     }
 
     private final JdbcClient jdbc;
@@ -78,8 +78,14 @@ class RunController {
     @GetMapping("/workspaces/{workspace}/runs/{run}")
     Detail get(@PathVariable UUID workspace, @PathVariable UUID run, @AuthenticationPrincipal Account account) {
         workspaces.require(workspace, account.id(), Role.AUDITOR);
-        return tenant.in(workspace,
-                () -> new Detail(runs.find(run).orElseThrow(ApiException::notFound), runs.findings(run)));
+        return tenant.in(workspace, () -> {
+            var found = runs.find(run).orElseThrow(ApiException::notFound);
+            var names = jdbc.sql("SELECT a.name, e.name FROM environment e JOIN app a ON a.id = e.app_id "
+                            + "WHERE e.id = ?")
+                    .param(found.environmentId())
+                    .query((rs, row) -> new String[] {rs.getString(1), rs.getString(2)}).single();
+            return new Detail(found, runs.findings(run), names[0], names[1]);
+        });
     }
 
     /** A queued run is dropped; a running one loses its lease, and its runner stops at the next heartbeat. */

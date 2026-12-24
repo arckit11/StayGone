@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { post } from "../api";
 import { useAction } from "../hooks";
-import { Problem } from "../ui";
+import { Brand, Problem } from "../ui";
 
 export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   const [joining, setJoining] = useState(false);
@@ -17,10 +17,11 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => Promise<void> }) {
   }
 
   return (
-    <main className="signin">
-      <h1>Proof of deletion</h1>
-      <p className="muted">Does deleted user data come back?</p>
-      <form onSubmit={submit} className="card stack">
+    <main className="alone">
+      <Brand />
+      <h1>Does deleted user data come back?</h1>
+      <p className="muted">Break a deletion on purpose, then look in every store.</p>
+      <form onSubmit={submit} className="panel stack">
         <h2>{joining ? "Create an account" : "Sign in"}</h2>
         <label>
           Email

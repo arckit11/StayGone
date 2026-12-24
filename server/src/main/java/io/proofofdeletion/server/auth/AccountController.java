@@ -87,6 +87,7 @@ class AccountController {
         if (signup.password() == null || signup.password().length() < 10 || signup.password().length() > 72) {
             throw ApiException.badRequest("Use a password of 10 to 72 characters");
         }
+        limiter.signup(request.getRemoteAddr());
         var id = UUID.randomUUID();
         try {
             jdbc.sql("INSERT INTO account (id, email, password_hash) VALUES (?, ?, ?)")
@@ -102,7 +103,7 @@ class AccountController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void login(@RequestBody Login login, HttpServletRequest request, HttpServletResponse response) {
         String email = login.email() == null ? "" : login.email().strip().toLowerCase(Locale.ROOT);
-        limiter.check(email);
+        limiter.check(email, request.getRemoteAddr());
         try {
             var result = authentication.authenticate(
                     UsernamePasswordAuthenticationToken.unauthenticated(email, login.password()));
@@ -114,7 +115,7 @@ class AccountController {
             contexts.saveContext(context, request, response);
             limiter.succeeded(email);
         } catch (AuthenticationException e) {
-            limiter.failed(email);
+            limiter.failed(email, request.getRemoteAddr());
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Wrong email or password");
         }
     }

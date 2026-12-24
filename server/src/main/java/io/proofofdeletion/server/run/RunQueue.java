@@ -86,13 +86,16 @@ public class RunQueue {
                         + "which allows only watch mode");
             }
             jdbc.sql("SELECT pod_ensure_event_partition(now())").query((rs, row) -> "").single();
+            // Locks the workspace's row until the run is in, so two runs never get the same number.
+            int number = jdbc.sql("UPDATE workspace SET last_run_number = last_run_number + 1 WHERE id = ? "
+                    + "RETURNING last_run_number").param(workspace).query(Integer.class).single();
             jdbc.sql("""
                             INSERT INTO run (id, workspace_id, environment_id, created_by, scenario, mode, seed,
-                                             users, deletes, disabled_guards, state)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED')
+                                             users, deletes, disabled_guards, state, number)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'QUEUED', ?)
                             """)
                     .params(id, workspace, request.environmentId(), account, request.scenario(), mode, seed, users,
-                            deletes, guards)
+                            deletes, guards, number)
                     .update();
             workspaces.audit(workspace, account, "run.create", "scenario " + request.scenario() + " " + mode);
         });

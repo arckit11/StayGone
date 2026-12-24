@@ -34,7 +34,8 @@ import tools.jackson.databind.json.JsonMapper;
 @RequestMapping("/api")
 class ReportController {
 
-    record Summary(UUID id, UUID runId, int scenario, String mode, String state, Instant createdAt) {
+    record Summary(UUID id, UUID runId, int scenario, String mode, String state, Instant createdAt, String app,
+                   int runNumber) {
     }
 
     /** The exact text that was signed, with its signature and the key to check it with. */
@@ -97,6 +98,7 @@ class ReportController {
         report.put("app", names[0]);
         report.put("environment", names[1]);
         report.put("runId", run.id().toString());
+        report.put("runNumber", run.number());
         report.put("outcome", run.state());
         report.put("startedAt", String.valueOf(run.startedAt()));
         report.put("finishedAt", String.valueOf(run.finishedAt()));
@@ -150,11 +152,14 @@ class ReportController {
     List<Summary> list(@PathVariable UUID workspace, @AuthenticationPrincipal Account account) {
         workspaces.require(workspace, account.id(), Role.AUDITOR);
         return tenant.in(workspace, () -> jdbc.sql("""
-                        SELECT p.id, p.run_id, r.scenario, r.mode, r.state, p.created_at
-                          FROM report p JOIN run r ON r.id = p.run_id ORDER BY p.created_at DESC LIMIT 100
+                        SELECT p.id, p.run_id, r.scenario, r.mode, r.state, p.created_at, a.name, r.number
+                          FROM report p JOIN run r ON r.id = p.run_id
+                          JOIN environment e ON e.id = r.environment_id JOIN app a ON a.id = e.app_id
+                         ORDER BY p.created_at DESC LIMIT 100
                         """)
                 .query((rs, row) -> new Summary(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                        rs.getInt(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6).toInstant()))
+                        rs.getInt(3), rs.getString(4), rs.getString(5), rs.getTimestamp(6).toInstant(),
+                        rs.getString(7), rs.getInt(8)))
                 .list());
     }
 

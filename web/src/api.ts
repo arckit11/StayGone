@@ -41,6 +41,7 @@ export interface AppRecord {
 export type RunState = "QUEUED" | "RUNNING" | "PASSED" | "BROKEN" | "INVALID" | "CANCELLED" | "ABANDONED";
 
 export interface Run {
+  number: number;
   id: string;
   environmentId: string;
   scenario: number;
@@ -113,7 +114,73 @@ export interface Member {
 export interface Watch {
   users: number;
   returned: number;
-  results: { subject: string; store: string; state: string; checkedAt: string; returnedAt: string | null }[];
+  everReturned: number;
+  lastChecked: string | null;
+  since: string | null;
+  every: number | null;
+  keep: string | null;
+  results: { environment: string; subject: string; store: string; state: string; added: string | null;
+    checkedAt: string; returnedAt: string | null }[];
+}
+
+export interface RunDetail {
+  run: Run;
+  findings: Finding[];
+  app: string;
+  environment: string;
+}
+
+export interface AppStatus {
+  appId: string;
+  app: string;
+  runId: string | null;
+  runNumber: number | null;
+  state: RunState | null;
+  scenario: number | null;
+  finishedAt: string | null;
+  cameBack: number;
+  stores: string[];
+  ciUsed: boolean;
+}
+
+export interface Failure {
+  runId: string;
+  app: string;
+  scenario: number;
+  mode: string;
+  rule: number;
+  stores: string[];
+  brokenRuns: number;
+  runs: number;
+  lastSeen: string;
+}
+
+export interface Summary {
+  apps: AppStatus[];
+  failures: Failure[];
+}
+
+export interface Schedule {
+  environmentId: string;
+  scenarios: number[];
+  mode: string;
+  users: number;
+  deletes: number;
+  nextAt: string;
+}
+
+export interface ModeCount {
+  mode: string;
+  runs: number;
+  broughtBack: number;
+  broken: number;
+}
+
+export interface Activity {
+  at: string;
+  who: string | null;
+  action: string;
+  detail: string | null;
 }
 
 export interface AlertChannel {
@@ -138,6 +205,8 @@ export interface ReportSummary {
   mode: string;
   state: RunState;
   createdAt: string;
+  app: string;
+  runNumber: number;
 }
 
 export interface SignedReport {
@@ -152,6 +221,7 @@ export interface Report {
   outcome: RunState;
   generatedAt: string;
   runId: string;
+  runNumber?: number;
   checked: { scenario: string; mode: string; seed: number; fakeUsers: number; erased: number;
     stores: string[] | null; window: string; guardsSwitchedOff: string };
   results: Record<string, number | string | null>;
@@ -194,4 +264,5 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const get = <T>(path: string) => call<T>("GET", path);
 export const post = <T = void>(path: string, body: unknown = {}) => call<T>("POST", path, body);
+export const put = (path: string, body: unknown) => call<void>("PUT", path, body);
 export const remove = (path: string) => call<void>("DELETE", path);

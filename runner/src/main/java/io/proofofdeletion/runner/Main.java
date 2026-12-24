@@ -3,6 +3,7 @@ package io.proofofdeletion.runner;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -23,6 +24,8 @@ public final class Main {
             Usage: pod agent [--register TOKEN --server URL] [--app FILE]
                                                            collect runs from the server
                    pod run [options]                           run here and print the report
+                   pod bench [--seeds 20] [--max-minutes N] [--out DIR] [--scenario …] [--mode …]
+                                                               the whole matrix, going on where it stopped
                    pod test --app FILE [options]               test an app described by a file (docs/connect.md)
               --scenario 101,102,103|all, --seed N, --users N (default 50), --delete N (default 10),
               --fail-on-violation
@@ -59,6 +62,7 @@ public final class Main {
         var home = Home.open();
         switch (command) {
             case "run" -> run(home, args);
+            case "bench" -> bench(home, args);
             case "test" -> test(home, args);
             case "watch" -> watch(home, args);
             case "agent" -> agent(home, args);
@@ -251,7 +255,7 @@ public final class Main {
             sightings.stream().filter(s -> !s.state().equals(Watch.GONE)).forEach(
                     s -> System.out.println("  " + s.state() + "  user #" + s.subject() + " in " + s.store()));
             if (send) {
-                Agent.sendWatch(home, sightings);
+                Agent.sendWatch(home, sightings, every, watch.keep());
             }
             if (every > 0) {
                 Await.sleep(java.time.Duration.ofSeconds(every));
@@ -367,7 +371,7 @@ public final class Main {
                 try {
                     while ((held = Home.tryLockStack(settings).orElse(null)) == null) {
                         events.checkStillOurs();
-                        Await.sleep(java.time.Duration.ofSeconds(1));
+                        Await.sleep(Duration.ofSeconds(1));
                     }
                     var directory = home.file("runs").resolve((String) job.get("directory"));
                     Files.createDirectories(directory);
@@ -496,6 +500,66 @@ public final class Main {
         }
         if (failOnViolation && all.stream().anyMatch(result -> !result.findings().isEmpty())) {
             System.exit(1);
+        }
+    }
+
+    /** The benchmark takes hours: what it has done is kept, and the same command goes on from there. */
+    private static void bench(Home home, List<String> args) throws IOException {
+        var out = Path.of("results", "bench");
+        String mode = "all";
+        String scenarios = "all";
+        long seed = 1;
+        int seeds = 20;
+        int users = 500;
+        int delete = 50;
+        var limit = Duration.ofDays(30);
+        while (args.size() >= 2) {
+            String option = args.removeFirst();
+            String value = args.removeFirst();
+            switch (option) {
+                case "--mode" -> mode = value;
+                case "--scenario" -> scenarios = value;
+                case "--seed" -> seed = Long.parseLong(value);
+                case "--seeds" -> seeds = Integer.parseInt(value);
+                case "--users" -> users = Integer.parseInt(value);
+                case "--delete" -> delete = Integer.parseInt(value);
+                case "--out" -> out = Path.of(value);
+                case "--max-minutes" -> limit = Duration.ofMinutes(Long.parseLong(value));
+                default -> usage();
+            }
+        }
+        var modes = mode.equals("all") ? MODES : List.of(mode);
+        var all = Scenario.all().stream().map(Scenario::number).toList();
+        var chosen = scenarios.equals("all") ? all
+                : Arrays.stream(scenarios.split(",")).map(Integer::valueOf).toList();
+        if (!args.isEmpty() || !MODES.containsAll(modes) || !all.containsAll(chosen) || delete < 1 || delete > users
+                || seeds < 1) {
+            usage();
+        }
+        var plan = new Bench.Plan(chosen, modes, seed, seeds, users, delete);
+
+        var settings = settings(null);
+        var held = Home.tryLockStack(settings).orElse(null);
+        if (held == null) {
+            throw new IllegalStateException("Another run is using the stores; wait for it to finish");
+        }
+        boolean finished;
+        try (held; var kafka = new KafkaControl(settings.kafka())) {
+            var stack = new Stack(settings, kafka);
+            stack.startStores();
+            removeFaultsOnExit(settings, stack);
+            var run = new Run(home, settings, stack, kafka);
+            int usersEach = users;
+            int deleteEach = delete;
+            finished = Bench.execute(out, plan, limit, (number, each, s, directory) -> {
+                var scenario = Scenario.all().stream().filter(x -> x.number() == number).findFirst().orElseThrow();
+                return run.execute(new Run.Options(each, scenario, s, usersEach, deleteEach, "", null), directory,
+                        Events.unheard());
+            });
+        }
+        System.out.println("Report: " + out.resolve("benchmark.md").toAbsolutePath());
+        if (!finished) {
+            System.out.println("Not finished. The same command goes on from here.");
         }
     }
 

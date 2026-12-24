@@ -1,4 +1,4 @@
-# Proof of deletion
+# StayGone: proof of deletion
 
 Does deleted user data come back? This project deletes users from an app while things go wrong (late events, replays,
 slow readers, crashes, lost replies, outages), then reads every store itself to see what is there.
@@ -9,9 +9,11 @@ workspaces and roles, a web app, and a runner that collects jobs from the server
 ten scenarios; PostgreSQL, Kafka, Redis and Qdrant plus pgvector, MongoDB, Elasticsearch, S3 storage and Chroma; a
 mapping assistant that suggests which fields hold personal data; and a test of what an AI search still says about
 erased users. Release 0.4 adds protection: guard libraries for Java and Python, testing of an app of your own,
-watch mode for production, alerts, a CI plugin and signed reports.
+watch mode for production, alerts, a CI plugin and signed reports. Release 1.0 adds the StayGone web app, daily runs,
+a resumable 600-run benchmark, a load test, a security review and a Helm chart.
 
-**[Test your own app](docs/connect.md):** describe it in one file; no code changes.
+**[Install and finish a first run](docs/install.md)** · **[Test your own app](docs/connect.md):** describe it in one
+file; no code changes.
 
 ## Run it
 
@@ -28,17 +30,24 @@ Run `./pod build` again after changing any source, with the agent stopped.
 ### In the browser
 
 1. Open http://127.0.0.1:47080 and create an account.
-2. Add an app, then a **test** environment, then a runner in that environment.
+2. **App setup:** add an app, then a **test** environment, then a runner in that environment.
 3. Copy the `./pod agent --server … --register …` command it shows, and run it in a terminal. Leave it running;
    next time `./pod agent` is enough.
-4. Choose a scenario and mode, and queue the run. The run screen shows each step and fault as it happens, what every
-   store still holds, and for each broken rule the likely cause, a suggested fix and where the record was found.
+4. **Scenarios:** choose how to break the deletion, which design to test and how many seeds. The same screen can run
+   your choice every day.
+
+| Screen | What it shows |
+|---|---|
+| Overview | Which apps had deleted users come back, the latest run store by store, open failures and the watch |
+| App setup | The runner, the stores it could see test users in, and fields that may hold personal data |
+| Live run | Each store over time, playing back, with what happened in order |
+| Failures | How the data returned, a suggested fix, whether each design holds, and the records found |
+| Watch | Erased users being rechecked in your stores |
+| Reports | Signed reports. Anyone can check one without an account at `/#/verify` |
+| Settings | People, CI tokens, which alerts your webhooks get, and who did what |
 
 Owners manage members, engineers run tests, auditors only read. A member must have signed up before being added.
-
-From a finished run you can make a **signed report**, which anyone can check without an account at
-http://127.0.0.1:47080/#/verify. **Settings** holds webhooks, told when a test breaks a rule or an erased user is
-found again, and tokens that let CI queue runs.
+A time on a timeline is when the runner first **saw** a change in a store, not the instant it was made.
 
 ### In the terminal, without the server
 
@@ -129,7 +138,11 @@ leave a few `@example.test` accounts on the server.
 workspace cannot read another's data.
 
 This setup is for one machine. The server has no HTTPS, anyone who can reach it can sign up, and the default
-database passwords are public. Change all three before putting it on a network.
+database passwords are public. Change all three before putting it on a network: see
+[the security review](docs/security.md). For a cluster there is a [Helm chart](deploy/helm/proof-of-deletion).
+
+[`loadtest/run.sh`](loadtest/run.sh) sends the server 50 runs of 100 events a second each, with k6 in a container:
+[the result](docs/load-test.md).
 
 ## The three deletion modes
 
@@ -173,7 +186,7 @@ Both unguarded modes also leave erased users' events readable in Kafka, which br
 complete.
 
 **This is a smoke result, not the benchmark.** It is one seed per cell, so do not quote a percentage from it. The
-release 1.0 benchmark uses 20 seeds.
+release 1.0 benchmark uses 20 seeds and [has not been run yet](docs/benchmark.md): `./pod bench` runs it.
 
 Also measured: [what the AI search still says about erased users](docs/leak-results.md), and
 [how well the mapping assistant finds personal data](docs/mapping-results.md).

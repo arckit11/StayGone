@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -26,13 +27,16 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Where alerts go. Owners only: a webhook address is often itself the secret that lets one post there. */
 @RestController
-@RequestMapping("/api/workspaces/{workspace}/alert-channels")
+@RequestMapping("/api/workspaces/{workspace}")
 class AlertChannelController {
 
     record Channel(UUID id, String url, Instant createdAt, int waiting, String lastError) {
     }
 
     record NewChannel(String url) {
+    }
+
+    record Events(List<String> events) {
     }
 
     private final JdbcClient jdbc;
@@ -47,7 +51,7 @@ class AlertChannelController {
         this.properties = properties;
     }
 
-    @GetMapping
+    @GetMapping("/alert-channels")
     List<Channel> list(@PathVariable UUID workspace, @AuthenticationPrincipal Account account) {
         workspaces.require(workspace, account.id(), Role.OWNER);
         return tenant.in(workspace, () -> jdbc.sql("""
@@ -61,7 +65,7 @@ class AlertChannelController {
                 .list());
     }
 
-    @PostMapping
+    @PostMapping("/alert-channels")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, UUID> add(@PathVariable UUID workspace, @AuthenticationPrincipal Account account,
                           @RequestBody NewChannel channel) {
@@ -88,7 +92,30 @@ class AlertChannelController {
         return Map.of("id", id);
     }
 
-    @DeleteMapping("/{channel}")
+    @GetMapping("/alert-events")
+    Events events(@PathVariable UUID workspace, @AuthenticationPrincipal Account account) {
+        workspaces.require(workspace, account.id(), Role.AUDITOR);
+        return tenant.in(workspace, () -> new Events(List.of(jdbc
+                .sql("SELECT alert_events FROM workspace WHERE id = ?").param(workspace).query(String.class).single()
+                .split(","))));
+    }
+
+    /** Which kinds of thing the workspace's webhooks are told of. */
+    @PutMapping("/alert-events")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void choose(@PathVariable UUID workspace, @AuthenticationPrincipal Account account, @RequestBody Events events) {
+        workspaces.require(workspace, account.id(), Role.OWNER);
+        if (events.events() == null || !Alerts.EVENTS.containsAll(events.events())) {
+            throw ApiException.badRequest("The kinds of alert are " + String.join(", ", Alerts.EVENTS));
+        }
+        String chosen = String.join(",", Alerts.EVENTS.stream().filter(events.events()::contains).toList());
+        tenant.run(workspace, () -> {
+            jdbc.sql("UPDATE workspace SET alert_events = ? WHERE id = ?").params(chosen, workspace).update();
+            workspaces.audit(workspace, account.id(), "alerts.choose", chosen);
+        });
+    }
+
+    @DeleteMapping("/alert-channels/{channel}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void remove(@PathVariable UUID workspace, @PathVariable UUID channel,
                 @AuthenticationPrincipal Account account) {

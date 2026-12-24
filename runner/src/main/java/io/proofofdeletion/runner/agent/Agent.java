@@ -47,14 +47,15 @@ public final class Agent {
     }
 
     /** Keyed hashes of users and what was found for each: nothing that names anyone. */
-    public static void sendWatch(Home home, List<Watch.Sighting> sightings) {
+    public static void sendWatch(Home home, List<Watch.Sighting> sightings, long every, String keep) {
         var identity = Identity.load(home).orElseThrow(() -> new IllegalStateException(
                 "Not registered yet: create a runner in the web app and use: pod agent --register"));
         var server = new Server(identity);
         for (int from = 0; from < sightings.size(); from += 500) {
             var batch = sightings.subList(from, Math.min(from + 500, sightings.size()));
             try {
-                var response = server.post("/api/runner/watch", Map.of("sightings", batch));
+                var response = server.post("/api/runner/watch",
+                        Map.of("sightings", batch, "every", every, "keep", keep));
                 if (!response.ok()) {
                     System.err.println("The server refused the results: " + response.status());
                 }

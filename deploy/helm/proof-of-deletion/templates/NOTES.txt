@@ -1,0 +1,16 @@
+The server is {{ include "pod.name" . }}, port {{ .Values.service.port }}.
+
+{{ if not .Values.ingress.enabled -}}
+  kubectl port-forward svc/{{ include "pod.name" . }} 47080:{{ .Values.service.port }}
+  then open http://127.0.0.1:47080
+{{- else -}}
+  open http{{ if .Values.ingress.tlsSecret }}s{{ end }}://{{ .Values.ingress.host }}
+{{- end }}
+
+{{ if .Values.openSignup -}}
+Signup is open: anyone who can reach this address can make an account. Make yours, then upgrade with
+--set openSignup=false.
+{{- end }}
+{{ if not .Values.secureCookie -}}
+The session cookie is not marked Secure. Put the server behind HTTPS and set secureCookie=true.
+{{- end }}

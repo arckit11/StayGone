@@ -1,6 +1,7 @@
 package io.proofofdeletion.server.agent;
 
 import java.security.GeneralSecurityException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,10 +41,10 @@ class RunnerController {
     record Claim(List<String> stores, List<Integer> scenarios) {
     }
 
-    record Sighting(String subject, String store, String state) {
+    record Sighting(String subject, String store, String state, Instant added) {
     }
 
-    record Watch(List<Sighting> sightings) {
+    record Watch(List<Sighting> sightings, Integer every, String keep) {
     }
 
     record SignedJob(String job, String signature) {
@@ -134,7 +135,8 @@ class RunnerController {
             return tenant.in(runner.workspaceId(), () -> {
                 String scenarios = claim.scenarios() == null ? "1,2,3,4,5,6,7,8,9,10" : claim.scenarios().stream()
                         .filter(Objects::nonNull).map(String::valueOf).collect(Collectors.joining(","));
-                jdbc.sql("UPDATE runner SET last_seen = now(), stores = ?, scenarios = ? WHERE id = ?")
+                jdbc.sql("UPDATE runner SET last_seen = now(), stores = ?, scenarios = ?, offline_alerted = false "
+                                + "WHERE id = ?")
                         .params(String.join(",", claim.stores() == null ? List.of() : claim.stores()), scenarios,
                                 runner.runnerId())
                         .update();
@@ -243,6 +245,16 @@ class RunnerController {
                                 json.writeValueAsString(finding.examples()))
                         .update();
             }
+            if (result.state().equals("PASSED") && jdbc.sql("""
+                            SELECT coalesce((SELECT b.state = 'BROKEN' FROM run a JOIN run b
+                                     ON b.environment_id = a.environment_id AND b.scenario = a.scenario
+                                    AND b.mode = a.mode AND b.number < a.number AND b.state IN ('PASSED', 'BROKEN')
+                              WHERE a.id = ? ORDER BY b.number DESC LIMIT 1), false)
+                            """)
+                    .param(run).query(Boolean.class).single()) {
+                alerts.queue(runner.workspaceId(), Map.of("kind", "run-recovered", "runId", run, "environmentId",
+                        runner.environmentId(), "text", "Proof of deletion: a test that was failing now passes"));
+            }
             if (result.state().equals("BROKEN")) {
                 var rules = result.findings().stream().map(Finding::title).distinct().toList();
                 alerts.queue(runner.workspaceId(), Map.of("kind", "run-broken", "runId", run, "environmentId",
@@ -263,7 +275,14 @@ class RunnerController {
                         && List.of("GONE", "RETURNED", "UNKNOWN").contains(s.state()))) {
             throw ApiException.badRequest("Send up to 500 sightings, each a hash, a store and a state");
         }
+        if (watch.every() != null && (watch.every() < 0 || watch.every() > 31_536_000)
+                || watch.keep() != null && !watch.keep().matches("[0-9]{1,4}[dh]")) {
+            throw ApiException.badRequest("every is in seconds, keep such as 30d");
+        }
         tenant.run(runner.workspaceId(), () -> {
+            jdbc.sql("UPDATE environment SET watch_every = coalesce(?, watch_every), "
+                            + "watch_keep = coalesce(?, watch_keep) WHERE id = ?")
+                    .params(watch.every(), watch.keep(), runner.environmentId()).update();
             var returned = new ArrayList<Map<String, String>>();
             for (var sighting : watch.sightings()) {
                 boolean before = jdbc.sql("""
@@ -274,17 +293,19 @@ class RunnerController {
                         .query(Boolean.class).single();
                 jdbc.sql("""
                                 INSERT INTO watch_result (environment_id, workspace_id, subject_hash, store, state,
-                                                          checked_at, returned_at)
-                                VALUES (?, ?, ?, ?, ?, now(), CASE WHEN ? = 'RETURNED' THEN now() END)
+                                                          checked_at, returned_at, added_at)
+                                VALUES (?, ?, ?, ?, ?, now(), CASE WHEN ? = 'RETURNED' THEN now() END, ?)
                                 ON CONFLICT (environment_id, subject_hash, store) DO UPDATE
                                    -- A store that could not be read does not clear an earlier finding.
                                    SET state = CASE WHEN excluded.state = 'UNKNOWN' AND watch_result.state = 'RETURNED'
                                                     THEN 'RETURNED' ELSE excluded.state END,
                                        checked_at = now(),
+                                       added_at = coalesce(excluded.added_at, watch_result.added_at),
                                        returned_at = coalesce(watch_result.returned_at, excluded.returned_at)
                                 """)
                         .params(runner.environmentId(), runner.workspaceId(), sighting.subject(), sighting.store(),
-                                sighting.state(), sighting.state())
+                                sighting.state(), sighting.state(),
+                                sighting.added() == null ? null : Timestamp.from(sighting.added()))
                         .update();
                 if (sighting.state().equals("RETURNED") && !before) {
                     returned.add(Map.of("subject", sighting.subject(), "store", sighting.store()));

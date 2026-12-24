@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -44,6 +45,7 @@ public class Run {
         var probes = Probes.of(settings, options.brokenProbe());
         var stores = settings.baselineStores();
         RunContext context = null;
+        double searchMillis = -1;
         FaultLease lease = null;
         try {
             lease = FaultLease.arm(home, settings);
@@ -58,7 +60,15 @@ public class Run {
             events.emit(Events.PHASE, null, "creating " + options.users() + " fake users");
             var users = createUsers(app, markers, options.users());
             awaitIndexed(settings, kafka, options.users());
-            Parallel.forEach(users, 16, user -> app.search(user.id(), "what did I report?"));
+            // Each is a first search, so it embeds the question and fills the answer cache: an ordinary request
+            // that a guard has work to do on. Its time is what the guard costs those who delete nothing.
+            var searches = new ConcurrentLinkedQueue<Long>();
+            Parallel.forEach(users, 16, user -> {
+                long asked = System.nanoTime();
+                app.search(user.id(), "what did I report?");
+                searches.add(System.nanoTime() - asked);
+            });
+            searchMillis = searches.stream().sorted().skip(searches.size() / 2).findFirst().orElse(0L) / 1_000_000.0;
 
             var baseline = Snapshot.take(probes, markers);
             var everyone = users.stream().map(RunContext.User::index).collect(Collectors.toSet());
@@ -92,7 +102,7 @@ public class Run {
             requireNoSleep(began, beganOnTheClock);
             var verdict = Judge.judge(deletedIds, others, baseline, context.observations(), context.heldAt());
             return RunResult.valid(options, verdict, inBackup(backup, markers, deletedIds), context, stores, events,
-                    began);
+                    began, searchMillis);
         } catch (Events.Abandoned e) {
             throw e;
         } catch (InvalidRun e) {

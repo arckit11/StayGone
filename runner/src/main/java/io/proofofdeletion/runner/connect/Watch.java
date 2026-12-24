@@ -46,7 +46,8 @@ public class Watch {
     public static final String UNKNOWN = "UNKNOWN";
 
     /** What one look found for one user in one store. */
-    public record Sighting(String subject, String store, String state) {
+    /** @param added when the user was put on the list, as an ISO time */
+    public record Sighting(String subject, String store, String state, String added) {
     }
 
     private record Entry(Map<String, String> identifiers, String added) {
@@ -90,6 +91,11 @@ public class Watch {
         return entries.size();
     }
 
+    /** How long a user stays on the list, as the config says it. */
+    public String keep() {
+        return config.watch().keep() == null ? "30d" : config.watch().keep();
+    }
+
     /** Drops entries past their time, then looks for everyone who is left. */
     public List<Sighting> check() {
         var watched = load();
@@ -115,7 +121,7 @@ public class Watch {
                 byStore.merge(find.store(), state, (a, b) -> a.equals(RETURNED) || b.equals(RETURNED) ? RETURNED
                         : a.equals(UNKNOWN) || b.equals(UNKNOWN) ? UNKNOWN : GONE);
             }
-            byStore.forEach((store, state) -> sightings.add(new Sighting(subject, store, state)));
+            byStore.forEach((store, state) -> sightings.add(new Sighting(subject, store, state, entry.added())));
         }
         return sightings;
     }

@@ -1,0 +1,42 @@
+image:
+  # No image is published. Build it from the repository's root and push it to a registry your cluster can reach:
+  #   ./pod build && docker tag pod-server REGISTRY/pod-server:1.0.0 && docker push REGISTRY/pod-server:1.0.0
+  repository: pod-server
+  tag: ""          # the chart's appVersion if empty
+  pullPolicy: IfNotPresent
+
+# Anyone who can reach the server can make an account while this is true. Make yours, then set it to false.
+openSignup: true
+
+# Set to true when people reach the server over HTTPS, which anything but a trial should.
+secureCookie: false
+
+# Either give both passwords here, or name a Secret that has the keys owner-password and app-password.
+database:
+  existingSecret: ""
+  ownerPassword: ""
+  appPassword: ""
+  # A single PostgreSQL with no backups and no failover, enough to try the tool.
+  bundled: true
+  storage: 5Gi
+  # Used when bundled is false: jdbc:postgresql://host:5432/database
+  url: ""
+  ownerUser: pod_owner
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+
+resources:
+  server:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 512Mi}
+  database:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}

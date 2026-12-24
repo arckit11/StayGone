@@ -1,0 +1,62 @@
+[
+ {
+  "name": "lobsters",
+  "repo": "lobsters/lobsters",
+  "commit": "496610abc3e4d82ee63c861e0a610bb5a74f2612",
+  "path": "db/schema.rb"
+ },
+ {
+  "name": "listmonk",
+  "repo": "knadh/listmonk",
+  "commit": "f12e3d4d40b445d1e0c3bbef81088f5bab0410f8",
+  "path": "schema.sql"
+ },
+ {
+  "name": "umami",
+  "repo": "umami-software/umami",
+  "commit": "71b7be542490e6b7b342e4cf6873af592fbc1833",
+  "path": "prisma/schema.prisma"
+ },
+ {
+  "name": "documenso",
+  "repo": "documenso/documenso",
+  "commit": "1af80278910157ec04783552cfeafd2ce017fbad",
+  "path": "packages/prisma/schema.prisma"
+ },
+ {
+  "name": "chatwoot",
+  "repo": "chatwoot/chatwoot",
+  "commit": "6241add48e2caad8f203ebca0c1d5277b6f44435",
+  "path": "db/schema.rb"
+ },
+ {
+  "name": "mastodon",
+  "repo": "mastodon/mastodon",
+  "commit": "aa681189f3ef03f319cdb8674c3bdb623f6da4f1",
+  "path": "db/schema.rb"
+ },
+ {
+  "name": "plausible",
+  "repo": "plausible/analytics",
+  "commit": "3716c609063755236239479e92321ab0ef5f147b",
+  "path": "priv/repo/structure.sql"
+ },
+ {
+  "name": "chinook",
+  "repo": "lerocha/chinook-database",
+  "commit": "7f67772503d71ba90f19283c38e93923addb43fa",
+  "path": "ChinookDatabase/DataSources/Chinook_PostgreSql.sql"
+ },
+ {
+  "name": "pagila",
+  "repo": "devrimgunduz/pagila",
+  "commit": "5319fe9ed304a4e69889d55a05ce6f8d93bc8432",
+  "path": "pagila-schema.sql"
+ },
+ {
+  "name": "linkwarden",
+  "repo": "linkwarden/linkwarden",
+  "commit": "30a73ead9b24553133943d4c394d2480753932d5",
+  "path": "packages/prisma/schema.prisma"
+ }
+]

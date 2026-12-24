@@ -17,7 +17,7 @@ record Job(String runId, int attempt, String leaseToken, int scenario, String mo
 
     private static final Set<String> MODES = Set.of("normal", "retrying", "guarded");
     private static final Set<String> GUARDS = Set.of("ledger-filter", "write-then-check", "key-destroy",
-            "second-sweep");
+            "second-sweep", "cancel-queued", "restore-gate", "hold-recheck");
 
     static Job parse(String text, String runnerId) {
         JsonNode json = Http.JSON.readTree(text);
@@ -29,7 +29,7 @@ record Job(String runId, int attempt, String leaseToken, int scenario, String mo
         require(Duration.between(Instant.parse(json.path("issuedAt").asString()), Instant.now()).abs()
                 .compareTo(Duration.ofMinutes(5)) < 0, "it is too old, or the clocks disagree");
         require(job.runId.matches("[0-9a-f-]{36}"), "its run ID is malformed");
-        require(job.scenario >= 1 && job.scenario <= 6, "it names no built-in scenario");
+        require(job.scenario >= 1 && job.scenario <= 10, "it names no built-in scenario");
         require(MODES.contains(job.mode), "it names no built-in mode");
         require(job.users >= 1 && job.users <= 5000 && job.deletes >= 1 && job.deletes <= job.users,
                 "its user counts are out of bounds");

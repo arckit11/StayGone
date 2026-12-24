@@ -1,4 +1,4 @@
-"""The consumer's side of the guard: ask the deletion ledger, and open sealed events.
+"""The consumer's side of the guard: ask the deletion ledger and the legal holds, and open sealed events.
 
 The layout of wrapped keys and sealed payloads is that of SubjectKeys.java: 12-byte IV, then AES-GCM ciphertext
 and tag, with the user ID as additional authenticated data.
@@ -26,6 +26,11 @@ class Guard:
 
     def is_erased(self, user_id: str) -> bool:
         return self._one("SELECT 1 FROM deletion_ledger WHERE subject_id = %s", user_id) is not None
+
+    def is_held(self, user_id: str) -> bool:
+        return self._one("""SELECT 1 FROM legal_hold
+                             WHERE subject_id = %s AND (expires_at IS NULL OR expires_at > now())""",
+                         user_id) is not None
 
     def open(self, user_id: str, sealed: str) -> str | None:
         """The plaintext, or None if the user's key has been destroyed."""

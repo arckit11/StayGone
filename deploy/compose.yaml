@@ -3,10 +3,13 @@
 name: pod
 
 x-guard-key: &guard-key "cHJvb2Ytb2YtZGVsZXRpb24tbG9jYWwtZGV2LWtleSE="
+# The stores beyond PostgreSQL, Kafka, Redis and Qdrant that the app copies data into. The runner sets this, and
+# starts only the containers it names (each is in a profile of its own).
+x-stores: &stores ${STORES-pgvector,mongodb,elasticsearch,s3,chroma}
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: pgvector/pgvector:0.8.7-pg18
     environment:
       POSTGRES_USER: pod
       POSTGRES_PASSWORD: pod
@@ -14,7 +17,7 @@ services:
     volumes:
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     ports: ["127.0.0.1:46432:5432"]
-    mem_limit: 384m
+    mem_limit: 512m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pod -d app"]
       interval: 2s
@@ -65,6 +68,40 @@ services:
     ports: ["127.0.0.1:46333:6333"]
     mem_limit: 512m
 
+  mongodb:
+    profiles: [mongodb]
+    image: mongo:8.0
+    command: ["--wiredTigerCacheSizeGB", "0.25", "--quiet"]
+    ports: ["127.0.0.1:46017:27017"]
+    mem_limit: 512m
+
+  elasticsearch:
+    profiles: [elasticsearch]
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"   # a disposable test stack, on 127.0.0.1 only
+      xpack.ml.enabled: "false"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      ES_JAVA_OPTS: -Xms384m -Xmx384m
+    ports: ["127.0.0.1:46920:9200"]
+    mem_limit: 1g
+
+  s3:
+    profiles: [s3]
+    image: chrislusf/seaweedfs:4.59
+    command: ["server", "-s3", "-dir=/data", "-ip.bind=0.0.0.0", "-volume.max=20", "-master.volumeSizeLimitMB=64"]
+    ports: ["127.0.0.1:46900:8333"]
+    mem_limit: 384m
+
+  chroma:
+    profiles: [chroma]
+    image: chromadb/chroma:1.5.9
+    environment:
+      ANONYMIZED_TELEMETRY: "false"
+    ports: ["127.0.0.1:46800:8000"]
+    mem_limit: 512m
+
   toxiproxy:
     image: ghcr.io/shopify/toxiproxy:2.13.0
     command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
@@ -80,11 +117,19 @@ services:
       DELETION_MODE: ${DELETION_MODE:-guarded}
       DISABLED_GUARDS: ${DISABLED_GUARDS:-}
       KAFKA_BOOTSTRAP: toxiproxy:29092
+      TEST_HOOKS: "true"
+      STORES: *stores
       QDRANT_URL: http://toxiproxy:6333
+      APP_DSN: host=toxiproxy port=5432 dbname=app user=pod password=pod connect_timeout=3
+      MONGO_URL: mongodb://toxiproxy:27017/?directConnection=true
+      ELASTICSEARCH_URL: http://toxiproxy:9200
+      S3_URL: http://toxiproxy:8333
+      CHROMA_URL: http://toxiproxy:8001
+      MODEL_URL: http://toxiproxy:8000
       GUARD_DSN: host=toxiproxy port=5433 dbname=guard user=pod password=pod connect_timeout=3
       GUARD_MASTER_KEY: *guard-key
     ports: ["127.0.0.1:46081:8000"]
-    mem_limit: 256m
+    mem_limit: 1g   # holds the embedding model
     depends_on: [toxiproxy, kafka, qdrant, postgres]
 
   app:
@@ -97,6 +142,11 @@ services:
       DELETION_MODE: ${DELETION_MODE:-guarded}
       DISABLED_GUARDS: ${DISABLED_GUARDS:-}
       TEST_HOOKS: "true"
+      STORES: *stores
+      MONGO_URL: mongodb://toxiproxy:27017/?directConnection=true
+      ELASTICSEARCH_URL: http://toxiproxy:9200
+      S3_URL: http://toxiproxy:8333
+      CHROMA_URL: http://toxiproxy:8001
       APP_DB_URL: jdbc:postgresql://toxiproxy:5432/app?connectTimeout=3&socketTimeout=15
       GUARD_DB_URL: jdbc:postgresql://toxiproxy:5433/guard?connectTimeout=3&socketTimeout=15
       DB_USER: pod

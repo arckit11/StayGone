@@ -5,23 +5,29 @@
 | Part | Where | What it is |
 |---|---|---|
 | Sample app | `sample-app/` | Support tickets with AI search (Java 21, Spring Boot). Holds the reference deletion engine. |
-| Indexer | `indexer/` | Python service: consumes ticket events, writes embeddings to Qdrant, answers embed and compose calls. |
+| Indexer | `indexer/` | Python service: consumes ticket events, embeds them with a small local model (BAAI/bge-small-en-v1.5), copies them into each store, answers embed and compose calls. |
 | Runner | `runner/` | Command-line harness, or an agent that takes jobs from the server: seeds users, breaks things, reads every store, judges. Shares no code with the app. |
-| Stack | `deploy/` | PostgreSQL, Kafka, Redis, Qdrant and Toxiproxy, all on 127.0.0.1 in the 46xxx port range. |
+| Mapping assistant | `assistant/` | Rules and a small local model that suggest which fields hold personal data. Runs in a container with no network. |
+| Stack | `deploy/` | PostgreSQL with pgvector, Kafka, Redis, Qdrant and Toxiproxy, plus MongoDB, Elasticsearch, S3 storage (SeaweedFS) and Chroma when chosen. All on 127.0.0.1 in the 46xxx port range. |
 | Server | `server/` | Java 21, Spring Boot and its own PostgreSQL: accounts, workspaces, run queue, results. Ports 47080 and 47432. |
 | Web app | `web/` | React and TypeScript, served by the server. |
 
-The app reaches every store through Toxiproxy. The runner reads each store directly, so a fault never blinds it.
+The app reaches every store through Toxiproxy. The runner reads each store directly, with its own probes, so a fault
+never blinds it. `--stores` chooses which of pgvector, MongoDB, Elasticsearch, S3 and Chroma the app also copies into;
+`core` leaves them out and only their containers are not started.
 
 ## One run
 
 1. Check the test-environment marker table. Without it the runner changes nothing.
 2. Empty every store and start the app and indexer in the chosen mode.
 3. Create the users, each with one ticket, and search once per user to fill the cache.
-4. **Baseline:** PostgreSQL, Redis, Qdrant and Kafka must each show every user. If not, the run is invalid.
+4. **Baseline:** every store in use must show every user. If one does not, the run is invalid.
 5. Take a `pg_dump` of the app database.
 6. Run the scenario. It must confirm the fault was **felt**; a fault that did nothing makes the run invalid.
 7. Wait three seconds, look once more, and judge.
+
+A run during which the machine was suspended is invalid: cached answers expire while it sleeps, and would look like
+data the deletions removed.
 
 Every run writes `results/<time>/<mode>-s<scenario>-seed<n>/run.json`, with its findings and event history.
 
@@ -29,9 +35,10 @@ Every run writes `results/<time>/<mode>-s<scenario>-seed<n>/run.json`, with its 
 
 | Term | Meaning |
 |---|---|
-| Came back | A user the app reported `COMPLETE` was then found in PostgreSQL, Redis or Qdrant. This is the headline number. |
+| Came back | A user the app reported `COMPLETE` was then found in a store other than Kafka. This is the headline number. |
 | Left behind | The app never reported `COMPLETE`, and the data is still in one of those stores. An honest failure. |
 | Readable in Kafka | An erased user's event can still be read from the topic, with whatever keys still exist. |
+| Held | A user put under a legal hold during the run. What the stores held when the hold was accepted must still be there at the end, except in Redis (a cache) and Kafka (a log). |
 
 Kafka is counted apart on purpose. A normal delete leaves its events in the log until retention ends, so counting
 them as "came back" would make it fail every run whatever the scenario did, and the comparison would look rigged.
@@ -41,9 +48,9 @@ It still breaks rule 1, and the report says so.
 
 | Mode | Steps |
 |---|---|
-| normal | database, cache, vectors, once each, inside the request |
-| retrying | the same three, saved and retried |
-| guarded | hold-check, ledger, cancel-queued, vectors, cache, database, destroy-key, sweep, verify |
+| normal | database, cache, then each copy (Qdrant and the chosen stores), once each, inside the request |
+| retrying | the same, saved and retried |
+| guarded | hold-check, ledger, cancel-queued, each copy, cache, database, destroy-key, sweep, verify |
 
 All three have the same time limits on outside calls.
 
@@ -57,6 +64,10 @@ All three have the same time limits on outside calls.
 | 4 | A test hook halts the app just after each workflow step, before the step is recorded | The container exited, once per step |
 | 5 | Toxiproxy drops Qdrant's replies; requests still arrive | Points were gone although the app had not heard back |
 | 6 | The Qdrant proxy is disabled | The points were still there |
+| 7 | With Qdrant cut off, a second ticket per user fails three times and is set aside; Qdrant returns, the users are deleted, and the indexer is told a day has passed | Every user had a dead letter |
+| 8 | After deletion the app and indexer are stopped, the backup is restored, and they start again | The restored database held every erased user while the app was still down |
+| 9 | The copy of every embedding into a new collection is slowed at the new model, and the users are deleted while it holds what it read | The copy had read before the first deletion and had written nothing by the last |
+| 10 | A test hook stops every deletion after its first removal; a hold is accepted for half the users; the deletions carry on | Every held user had data left to lose and an unfinished deletion |
 
 The seed fixes the markers, which users are deleted and the order. Thread timing still varies.
 
@@ -75,6 +86,22 @@ Switching off one guard at a time, with the other three on, is noticed for `writ
 `key-destroy` (Kafka, scenarios 1 to 3). It is not noticed for `ledger-filter` or `second-sweep`, because another
 guard covers the same case. No scenario yet fails for the lack of either one alone.
 
+Scenarios 7 to 10, guarded mode with guards switched off, 60 users a run, 20 deleted, one seed:
+
+| Switched off | Scenario | Noticed? |
+|---|---|---|
+| `restore-gate` | 8 | Yes: 20 came back |
+| `hold-recheck` | 10 | Yes: 10 held users lost data |
+| `cancel-queued` | 7 | No: the retried event is sealed with a destroyed key |
+| `cancel-queued` and `key-destroy` | 7 | Yes: dead letters and Kafka |
+| `write-then-check` | 9 | No: the ledger filter covers it |
+| `write-then-check` and `ledger-filter` | 9 | Yes: 20 came back in Qdrant |
+| `write-then-check` and `ledger-filter` | 7 | No: the dead letters were cancelled |
+
+So the plan's aim, that removing any one guard is caught, is met for `write-then-check`, `key-destroy`,
+`restore-gate` and `hold-recheck`, and not for `ledger-filter`, `second-sweep` or `cancel-queued`: another guard
+covers for each. `second-sweep` was not tried again against scenarios 7 to 10.
+
 ## Choices made where the plan left room
 
 - **The answer cache is one Redis hash per user**, so a normal delete can remove "the cache key".
@@ -86,8 +113,16 @@ guard covers the same case. No scenario yet fails for the lack of either one alo
 - **The failpoint lives in the sample app** and is off unless `TEST_HOOKS=true`. An app without it would need a
   timed kill, which is not built.
 - **Guards can be switched off** with `--disable-guard`, to show the runner notices.
-- **Embeddings are a hashed bag of words**, not a model. Whether a point exists does not depend on search quality.
-  The AI leak test in 0.3 needs a real model.
+- **A legal hold means: stop erasing this person.** Whatever is still there when the hold is accepted stays; what
+  was already removed is not brought back. The cache and the Kafka log are not covered.
+- **Dead letters are rows in the app's database**, not a Kafka topic, and "a day later" is the indexer being told the
+  time, through a test-only endpoint.
+- **The restore gate runs on every start** of the app, before it serves anything, because it cannot tell from inside
+  whether its database was restored. It skips users under a hold.
+- **Normal and retrying modes delete from every `tickets` collection that exists**, including one a migration is
+  filling. Scenario 9 therefore shows the copy that writes after the deletion, not a forgotten collection.
+- **The support search and its shared answer cache** exist for the leak test. A shared answer can hold several
+  users' text under a key that names none of them, so guarded mode records whose text went into each.
 
 ## The platform (release 0.2)
 
@@ -136,15 +171,44 @@ Also worth knowing: sign-ins are held in memory, so restarting the server signs 
 the email of an existing account; there are no invitations. Actions are written to an audit log that has no screen
 yet. Only one runner at a time can use a stack on one machine.
 
+## Coverage (release 0.3)
+
+### The data map
+
+`./pod map` lists the fields in every store, takes up to five sample values of each, and gives them to the assistant
+in a container with no network. The assistant's rules check names and formats; its model, off unless `--model` is
+given, scores what the rules leave unclear from the names and masked samples. `--send` uploads the store, table and
+field names with the kind and source, never a value, and IDs inside names are replaced. An engineer confirms or
+rejects each in the web app. A later upload replaces the undecided suggestions and keeps the decisions.
+
+The data map is a record for people. No scenario or probe reads it: the probes still know the sample app's stores, so
+an app other than the sample cannot be tested yet.
+
+How well the assistant does: [mapping-results.md](mapping-results.md).
+
+### The AI leak test
+
+`./pod leak` asks the support search 20 questions about each erased user that quote their markers: name, ticket
+subject and body, email and phone. It asks before the deletion, to show the search can find the data at all, and
+after it with and without the answer cache, in each mode, with and without a late ticket event. The app answers with
+the passages it retrieved, so finding a marker needs no language model and no judgement.
+
+Results: [leak-results.md](leak-results.md).
+
+### Where 0.3 differs from the plan
+
+| Plan | What is built |
+|---|---|
+| Assistant scores unclear fields with the model | Off by default: on the labelled schemas it raised two false alarms for each field it found. |
+| About 10 schemas labelled by hand | Ten, labelled by the AI model that wrote the assistant. No person has checked them. |
+| Data map drives the testing | It is stored and reviewed; the runner does not yet use it. |
+
 ## Not in this release
 
 | Item | Status |
 |---|---|
-| Restoring the backup (scenario 8) and the restore gate | 0.3. The backup is taken and counted as kept, not restored. |
-| Rule 4, holds | The engine checks for a hold, but no scenario places one (scenario 10, 0.3). Reported as "not tested". |
-| `artifact` table | Not needed while every store can be cleared by user ID. Needed once chunks or shared cache entries exist. |
-| Dead-letter topic | The indexer retries the same event until it succeeds. Scenario 7 (0.3) adds the dead-letter path. |
-| Connecting an app other than the sample app | 0.3 (data map and mapping assistant). |
+| Testing an app other than the sample app | Needs probes and scenarios driven by the data map. |
+| Watch mode, CI tokens, alerts | 0.4. |
 | Load test of 5,000 events a second | 1.0. No throughput figure is claimed. |
 | Time until a returned copy was removed, cost to normal requests | Needed for the 1.0 benchmark. |
 
@@ -154,5 +218,8 @@ yet. Only one runner at a time can use a stack on one machine.
   which shortens the window but does not close it. No scenario measures it yet.
 - A search that caches and then crashes before its ledger check leaves an entry until the repeat sweep or the
   one-hour expiry. No scenario covers this.
+- A hold that arrives while a step is running does not stop that step. It stops the next one.
+- The restore gate covers the app's database only. A restored snapshot of another store is not covered, and a restore
+  brings back data of a held user that had been removed before the hold.
 - The ledger and keys are in a separate database on the same PostgreSQL server here. A real deployment should put
   them on a separate server with its own backups; losing them loses the record of who was erased.

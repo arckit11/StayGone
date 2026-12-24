@@ -33,7 +33,9 @@ class KilledEngine implements Scenario {
             run.start("app");
             run.stack().awaitApp();
         }
-        run.delete(run.deleted().subList(steps.size(), run.deleted().size()));
+        if (run.deleted().size() > steps.size()) {
+            run.delete(run.deleted().subList(steps.size(), run.deleted().size()));
+        }
         run.awaitTerminal(RunContext.FINISH_WITHIN);
     }
 }

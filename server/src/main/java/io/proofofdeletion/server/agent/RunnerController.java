@@ -58,6 +58,12 @@ class RunnerController {
     record Result(UUID leaseToken, String state, List<Finding> findings, JsonNode summary) {
     }
 
+    record Field(String store, String table, String field, String category, String source, double score) {
+    }
+
+    record DataMap(List<Field> fields) {
+    }
+
     private final JdbcClient jdbc;
     private final Tenant tenant;
     private final Runs runs;
@@ -221,6 +227,38 @@ class RunnerController {
                         .update();
             }
         });
+    }
+
+    /**
+     * The mapping assistant's suggestions for the runner's environment. They replace earlier suggestions; what a
+     * person has already decided stays decided.
+     */
+    @PostMapping("/data-map")
+    void dataMap(@AuthenticationPrincipal Runners.Identity runner, @RequestBody DataMap map) {
+        if (map.fields() == null || map.fields().size() > 5000 || !map.fields().stream().allMatch(
+                f -> named(f.store()) && named(f.table()) && named(f.field()) && f.category() != null
+                        && f.category().length() <= 40 && ("rules".equals(f.source()) || "model".equals(f.source())))) {
+            throw ApiException.badRequest("Send up to 5000 fields, each with its store, table, name and source");
+        }
+        tenant.run(runner.workspaceId(), () -> {
+            jdbc.sql("DELETE FROM data_map WHERE environment_id = ? AND status = 'suggested'")
+                    .param(runner.environmentId()).update();
+            for (var field : map.fields()) {
+                jdbc.sql("""
+                                INSERT INTO data_map (environment_id, workspace_id, store, type, field, category,
+                                                      source, score)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                ON CONFLICT (environment_id, store, type, field) DO NOTHING
+                                """)
+                        .params(runner.environmentId(), runner.workspaceId(), field.store(), field.table(),
+                                field.field(), field.category(), field.source(), field.score())
+                        .update();
+            }
+        });
+    }
+
+    private static boolean named(String name) {
+        return name != null && !name.isBlank() && name.length() <= 500;
     }
 
     /** @return the attempt the lease belongs to */

@@ -119,6 +119,11 @@ public final class Watchdog {
         // Unpausing what is not paused is an error to compose, so that one's failure says nothing.
         compose(composeFile, "unpause", "indexer");
         clean &= compose(composeFile, "start", "app", "indexer");
+        try {
+            new App(lease.getProperty("appUrl")).release();
+        } catch (RuntimeException e) {
+            // An app that has only just started holds no paused deletion.
+        }
         var current = read(home);
         boolean stale = current != null && lapsed(current);
         long given = System.currentTimeMillis() - Long.parseLong(lease.getProperty("expiresAt", "0"));

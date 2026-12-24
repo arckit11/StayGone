@@ -7,3 +7,7 @@ results/
 *.iml
 node_modules/
 web/dist/
+
+# Downloaded by assistant/eval/fetch.py, and owned by their projects
+assistant/eval/schemas/
+__pycache__/

@@ -12,6 +12,7 @@ import java.util.function.BiFunction;
 
 import io.proofofdeletion.runner.Await;
 import io.proofofdeletion.runner.Causes;
+import io.proofofdeletion.runner.DataMap;
 import io.proofofdeletion.runner.Events;
 import io.proofofdeletion.runner.Home;
 import io.proofofdeletion.runner.Http;
@@ -20,9 +21,6 @@ import io.proofofdeletion.runner.RunResult;
 
 /** Collects jobs from the server, runs them beside the stores, and reports back with values removed. */
 public final class Agent {
-
-    /** The kinds of store this runner reaches. Addresses and passwords stay here. */
-    private static final List<String> STORES = List.of("postgres", "redis", "qdrant", "kafka");
 
     private Agent() {
     }
@@ -47,15 +45,29 @@ public final class Agent {
         }
     }
 
-    /** @param execute runs a job's scenario, reporting into the events given */
-    public static void serve(Home home, BiFunction<Map<String, Object>, Events, RunResult> execute) {
+    /** Field names only, for a person to confirm in the web app. */
+    public static void sendDataMap(Home home, List<DataMap.Suggestion> suggestions) {
+        var identity = Identity.load(home).orElseThrow(() -> new IllegalStateException(
+                "Not registered yet: create a runner in the web app and use: pod agent --register"));
+        var response = new Server(identity).post("/api/runner/data-map", Map.of("fields", suggestions));
+        if (!response.ok()) {
+            throw new IllegalStateException("The server refused the data map: " + response.status());
+        }
+    }
+
+    /**
+     * @param stores  the kinds of store this runner reaches. Addresses and passwords stay here.
+     * @param execute runs a job's scenario, reporting into the events given
+     */
+    public static void serve(Home home, List<String> stores,
+                             BiFunction<Map<String, Object>, Events, RunResult> execute) {
         var identity = Identity.load(home).orElseThrow(() -> new IllegalStateException(
                 "Not registered yet: create a runner in the web app and use --register"));
         var server = new Server(identity);
         System.out.println("Waiting for runs from " + identity.server());
         while (true) {
             try {
-                if (!collect(server, identity, execute)) {
+                if (!collect(server, identity, stores, execute)) {
                     Await.sleep(Duration.ofSeconds(2));
                 }
             } catch (RuntimeException e) {
@@ -65,9 +77,9 @@ public final class Agent {
         }
     }
 
-    private static boolean collect(Server server, Identity identity,
+    private static boolean collect(Server server, Identity identity, List<String> stores,
                                    BiFunction<Map<String, Object>, Events, RunResult> execute) {
-        var response = server.post("/api/runner/claim", Map.of("stores", STORES));
+        var response = server.post("/api/runner/claim", Map.of("stores", stores));
         if (response.status() == 204) {
             return false;
         }
@@ -123,6 +135,9 @@ public final class Agent {
         summary.put("keptInLog", result.keptInLog());
         summary.put("unfinished", result.unfinished());
         summary.put("keptInBackup", result.keptInBackup());
+        summary.put("held", result.held());
+        summary.put("heldAndLost", result.heldAndLost());
+        summary.put("stores", result.stores());
         summary.put("medianSecondsToComplete", result.medianSecondsToComplete());
         summary.put("seconds", result.seconds());
         summary.put("invalidReason", result.invalidReason() == null ? null : Redact.clean(result.invalidReason()));

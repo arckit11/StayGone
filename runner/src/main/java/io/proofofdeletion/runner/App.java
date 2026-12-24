@@ -70,6 +70,35 @@ public class App {
         }
     }
 
+    /** A support-desk search, across every user's tickets. */
+    public Answer searchAll(String question, boolean useCache) {
+        var response = Http.send("GET", url + "/api/search?cache=" + useCache + "&q="
+                + URLEncoder.encode(question, StandardCharsets.UTF_8), null, Duration.ofSeconds(60));
+        if (!response.ok()) {
+            throw new IllegalStateException("Search answered " + response.status() + ": " + response.body());
+        }
+        var passages = new ArrayList<String>();
+        response.json().path("passages").forEach(passage -> passages.add(passage.asString()));
+        return new Answer(passages, response.json().path("cached").asBoolean());
+    }
+
+    public void hold(String userId, String reason) {
+        Http.expect("POST", url + "/api/users/" + userId + "/hold", Map.of("reason", reason));
+    }
+
+    public void pauseHalfway(List<String> userIds) {
+        Http.expect("POST", url + "/test/pause-halfway", Map.of("userIds", userIds));
+    }
+
+    /** How many deletions have reached the halfway point and are waiting there. */
+    public int pausedCount() {
+        return Http.expect("GET", url + "/test/paused", null).json().size();
+    }
+
+    public void release() {
+        Http.expect("POST", url + "/test/release", Map.of());
+    }
+
     public List<String> testSteps() {
         var steps = new ArrayList<String>();
         Http.expect("GET", url + "/test/steps", null).json().forEach(step -> steps.add(step.asString()));

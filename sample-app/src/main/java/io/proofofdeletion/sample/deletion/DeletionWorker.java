@@ -6,6 +6,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 
 import io.proofofdeletion.sample.PodProperties;
+import io.proofofdeletion.sample.guard.LegalHolds;
 import io.proofofdeletion.sample.testing.Failpoints;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -24,10 +25,13 @@ class DeletionWorker {
     private final DeletionSteps steps;
     private final Failpoints failpoints;
     private final PodProperties properties;
+    private final LegalHolds holds;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore slots = new Semaphore(PARALLEL);
 
-    DeletionWorker(DeletionRequests requests, DeletionSteps steps, Failpoints failpoints, PodProperties properties) {
+    DeletionWorker(DeletionRequests requests, DeletionSteps steps, Failpoints failpoints, PodProperties properties,
+                   LegalHolds holds) {
+        this.holds = holds;
         this.requests = requests;
         this.steps = steps;
         this.failpoints = failpoints;
@@ -55,9 +59,22 @@ class DeletionWorker {
 
     private void advance(DeletionRequests.Claim claim) {
         var done = requests.doneSteps(claim);
+        // Retrying mode looks for a hold before it starts. Guarded mode looks again before every step.
+        if (done.isEmpty() && holds.isHeld(claim.subject())) {
+            requests.finish(claim, "HELD");
+            return;
+        }
         for (Step step : steps.steps()) {
             if (done.contains(step.name())) {
                 continue;
+            }
+            if (failpoints.isPausedHalfway(claim.subject())) {
+                requests.retryLater(claim, Duration.ofMillis(300));
+                return;
+            }
+            if (properties.uses("hold-recheck") && holds.isHeld(claim.subject())) {
+                requests.finish(claim, "HELD");
+                return;
             }
             Step.Outcome outcome;
             try {
@@ -79,6 +96,9 @@ class DeletionWorker {
                     failpoints.hit(step.name(), claim.subject());
                     if (!requests.stepDone(claim, step.name())) {
                         return;
+                    }
+                    if (step.name().equals(steps.firstRemoval())) {
+                        failpoints.reachedHalfway(claim.subject());
                     }
                 }
             }

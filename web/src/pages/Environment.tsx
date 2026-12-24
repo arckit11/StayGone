@@ -2,8 +2,17 @@ import { useState, type FormEvent } from "react";
 import { post, type AppRecord, type Run, type Scenario, type Workspace } from "../api";
 import { useAction, useResource } from "../hooks";
 import { Problem, State, time } from "../ui";
+import { DataMap } from "./DataMap";
 
-const GUARDS = ["ledger-filter", "write-then-check", "key-destroy", "second-sweep"];
+const GUARDS = [
+  "ledger-filter",
+  "write-then-check",
+  "key-destroy",
+  "second-sweep",
+  "cancel-queued",
+  "restore-gate",
+  "hold-recheck",
+];
 
 export function Environment({ workspace, id }: { workspace: Workspace; id: string }) {
   const base = `/api/workspaces/${workspace.id}`;
@@ -170,6 +179,8 @@ export function Environment({ workspace, id }: { workspace: Workspace; id: strin
           </form>
         )
       )}
+
+      <DataMap path={`${base}/environments/${id}/data-map`} mayDecide={mayEdit} />
 
       <section className="card">
         <h2>Runs</h2>

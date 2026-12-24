@@ -59,6 +59,8 @@ export interface Run {
     keptInLog?: number;
     unfinished?: number;
     keptInBackup?: number;
+    held?: number;
+    heldAndLost?: number;
     medianSecondsToComplete?: number;
     seconds?: number;
     invalidReason?: string | null;
@@ -90,6 +92,15 @@ export interface Scenario {
   number: number;
   title: string;
   rule: string;
+}
+
+export interface MappedField {
+  store: string;
+  type: string;
+  field: string;
+  category: string;
+  source: "rules" | "model";
+  status: "suggested" | "confirmed" | "rejected";
 }
 
 export interface Member {

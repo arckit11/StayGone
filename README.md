@@ -3,15 +3,19 @@
 Does deleted user data come back? This project deletes users from an app while things go wrong (late events, replays,
 slow readers, crashes, lost replies, outages), then reads every store itself to see what is there.
 
-Release 0.1 is the core: a sample app that copies user data into PostgreSQL, Kafka, Redis and Qdrant, a deletion
-engine with three modes, six failure scenarios and a command-line report. Release 0.2 adds the platform around it: a
-server with logins, workspaces and roles, a web app, and a runner that collects jobs from the server.
+Release 0.1 is the core: a sample app that copies user data into several stores, a deletion engine with three modes,
+failure scenarios and a command-line report. Release 0.2 adds the platform around it: a server with logins,
+workspaces and roles, a web app, and a runner that collects jobs from the server. Release 0.3 widens what is covered:
+ten scenarios; PostgreSQL, Kafka, Redis and Qdrant plus pgvector, MongoDB, Elasticsearch, S3 storage and Chroma; a
+mapping assistant that suggests which fields hold personal data; and a test of what an AI search still says about
+erased users.
 
-The runner can drive only the sample app so far. Connecting your own app needs the data map, which is release 0.3.
+The runner can test only the sample app so far.
 
 ## Run it
 
-You need Linux, Java 21, Maven, Node 24 and Docker with Compose. Allow about 3 GB of free memory.
+You need Linux, Java 21, Maven, Node 24 and Docker with Compose. Allow about 4 GB of free memory, or 3 GB with
+`--stores core`.
 
 ```bash
 ./pod build                                   # compile, test, build the web app and the images
@@ -34,7 +38,7 @@ Owners manage members, engineers run tests, auditors only read. A member must ha
 ### In the terminal, without the server
 
 ```bash
-./pod run --users 100 --delete 20             # all six scenarios in all three modes, small
+./pod run --users 100 --delete 20             # all ten scenarios in all three modes, small
 ./pod run                                     # the same with 500 users a run, deleting 50
 ```
 
@@ -46,10 +50,31 @@ Other options:
 ./pod run --disable-guard write-then-check    # switch a guard off; the runner should notice
 ./pod run --break-probe qdrant                # blind a probe; the run must come out INVALID
 ./pod run --mode guarded --fail-on-violation  # exit 1 if any rule is broken
+./pod run --stores core                       # only PostgreSQL, Kafka, Redis and Qdrant
+./pod run --stores mongodb,s3                 # those and the stores named
 ```
 
 Exit status is 0 when every run was valid, 2 when any run was invalid, and 1 with `--fail-on-violation` when a rule
 was broken. Reports are written to `results/`.
+
+### Find personal data
+
+After a run, so that the stores hold something:
+
+```bash
+./pod map                                     # suggest fields, by rules
+./pod map --model                             # also let the local model judge what the rules leave unclear
+./pod map --send                              # and send the field names to the server, to be confirmed there
+```
+
+`--send` needs a registered runner. The rules miss most personal data that is not named for what it is, so read
+[the measured precision and recall](docs/mapping-results.md) before trusting a list.
+
+### Ask the AI search about erased users
+
+```bash
+./pod leak                                    # 500 users, 50 erased, three modes, with and without a late event
+```
 
 ### Stop it
 
@@ -81,7 +106,7 @@ database passwords are public. Change all three before putting it on a network.
 
 ## The three deletion modes
 
-- **normal:** delete the database rows, the cache key and the embeddings once.
+- **normal:** delete the database rows, the cache key and every copy once.
 - **retrying:** the same steps, saved and retried until they succeed.
 - **guarded:** a ledger of erased IDs, write-then-check in every writer, a key per user for Kafka events, a second
   sweep and a read-back before reporting complete.
@@ -94,6 +119,10 @@ database passwords are public. Change all three before putting it on a network.
 4. The engine is killed after each workflow step.
 5. Qdrant applies a delete but the reply is lost.
 6. Qdrant is unreachable during deletion.
+7. A dead-letter event is retried a day later.
+8. A backup from before the deletion is restored.
+9. Embeddings are being copied to a new model's collection during deletion.
+10. A legal hold arrives halfway through a deletion.
 
 ## First results
 

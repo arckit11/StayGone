@@ -3,8 +3,6 @@ import { post, type Finding, type Run, type RunEvent, type Scenario, type Worksp
 import { useAction, useResource } from "../hooks";
 import { Problem, State, time } from "../ui";
 
-const STORES = ["postgres", "guard-db", "redis", "qdrant", "kafka"];
-
 /** Follows the server's stream. The browser reconnects by itself and asks only for what it has not seen. */
 function useLiveRun(path: string) {
   const [run, setRun] = useState<Run>();
@@ -39,7 +37,7 @@ function activeFaults(events: RunEvent[], attempt: number) {
       active.set(event.store ?? "", event.message);
     } else if (event.type === "FAULT_OFF") {
       if (event.store) active.delete(event.store);
-      else STORES.concat("model").forEach((store) => active.delete(store));
+      else active.clear();
     }
   }
   return [...active.values()];
@@ -94,6 +92,8 @@ function StoreStates({ events }: { events: RunEvent[] }) {
   if (looks.length === 0) {
     return null;
   }
+  // Which stores there are depends on the runner, so they are taken from what it read.
+  const stores = [...new Set(looks.flatMap((look) => Object.keys(look.data!.found)))];
   return (
     <section className="card">
       <h2>Erased users still found, by store</h2>
@@ -110,7 +110,7 @@ function StoreStates({ events }: { events: RunEvent[] }) {
             </tr>
           </thead>
           <tbody>
-            {STORES.map((store) => (
+            {stores.map((store) => (
               <tr key={store}>
                 <th scope="row">{store}</th>
                 {looks.map((look) => {
@@ -262,9 +262,21 @@ export function RunView({ workspace, id, finding }: { workspace: Workspace; id: 
               <dt>Kept in the backup</dt>
               <dd>{result.keptInBackup}</dd>
             </div>
+            {!!result.held && (
+              <>
+                <div>
+                  <dt>Kept under a legal hold</dt>
+                  <dd>{result.held}</dd>
+                </div>
+                <div>
+                  <dt>Lost data despite the hold</dt>
+                  <dd className={result.heldAndLost ? "bad" : ""}>{result.heldAndLost}</dd>
+                </div>
+              </>
+            )}
           </dl>
           {findings.length === 0 ? (
-            <p>No rule was broken. Rule 4, legal holds, is not tested yet.</p>
+            <p>No rule was broken.{run.scenario !== 10 && " Rule 4, legal holds, is tested by scenario 10."}</p>
           ) : (
             <div className="scroll">
               <table>

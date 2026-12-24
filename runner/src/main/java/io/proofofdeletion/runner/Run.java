@@ -14,18 +14,10 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import io.proofofdeletion.runner.probe.KafkaProbe;
-import io.proofofdeletion.runner.probe.PostgresProbe;
-import io.proofofdeletion.runner.probe.Probe;
-import io.proofofdeletion.runner.probe.QdrantProbe;
-import io.proofofdeletion.runner.probe.RedisProbe;
 import io.proofofdeletion.runner.scenario.Scenario;
 
 /** One scenario, in one mode, with one seed, from empty stores to a verdict. */
 public class Run {
-
-    /** The stores every user must be found in before anything is deleted. */
-    private static final List<String> BASELINE = List.of("postgres", "redis", "qdrant", "kafka");
 
     public record Options(String mode, Scenario scenario, long seed, int users, int delete, String disabledGuards,
                           String brokenProbe) {
@@ -45,10 +37,12 @@ public class Run {
 
     RunResult execute(Options options, Path directory, Events events) {
         var began = System.nanoTime();
+        var beganOnTheClock = System.currentTimeMillis();
         var toxiproxy = new Toxiproxy(settings.toxiproxyUrl(), events);
         var markers = new Markers(options.seed());
         var app = new App(settings.appUrl());
-        var probes = probes(options.brokenProbe());
+        var probes = Probes.of(settings, options.brokenProbe());
+        var stores = settings.baselineStores();
         RunContext context = null;
         FaultLease lease = null;
         try {
@@ -63,12 +57,12 @@ public class Run {
             var leftOver = Snapshot.take(probes, markers);
             events.emit(Events.PHASE, null, "creating " + options.users() + " fake users");
             var users = createUsers(app, markers, options.users());
-            awaitIndexed(options.users());
+            awaitIndexed(settings, kafka, options.users());
             Parallel.forEach(users, 16, user -> app.search(user.id(), "what did I report?"));
 
             var baseline = Snapshot.take(probes, markers);
             var everyone = users.stream().map(RunContext.User::index).collect(Collectors.toSet());
-            var missing = Judge.missingAtBaseline(baseline, BASELINE, everyone);
+            var missing = Judge.missingAtBaseline(baseline, stores, everyone);
             if (!missing.isEmpty()) {
                 throw new InvalidRun("Baseline: these probes could not find users before any deletion " + missing);
             }
@@ -81,7 +75,8 @@ public class Run {
             var order = new ArrayList<>(users);
             Collections.shuffle(order, new Random(options.seed()));
             var deleted = List.copyOf(order.subList(0, options.delete()));
-            context = new RunContext(app, stack, toxiproxy, kafka, probes, markers, deleted, events);
+            context = new RunContext(app, stack, toxiproxy, kafka, new Indexer(settings.indexerUrl()), probes, markers,
+                    deleted, backup, events);
             events.emit(Events.PHASE, null, "baseline: every probe found all " + users.size() + " users");
             events.emit(Events.PHASE, null, "scenario " + options.scenario().number() + ": "
                     + options.scenario().title());
@@ -94,70 +89,65 @@ public class Run {
             var deletedIds = deleted.stream().map(RunContext.User::index).collect(Collectors.toSet());
             var others = new TreeSet<>(everyone);
             others.removeAll(deletedIds);
-            var verdict = Judge.judge(deletedIds, others, baseline, context.observations());
-            return RunResult.valid(options, verdict, inBackup(backup, markers, deletedIds), context, events, began);
+            requireNoSleep(began, beganOnTheClock);
+            var verdict = Judge.judge(deletedIds, others, baseline, context.observations(), context.heldAt());
+            return RunResult.valid(options, verdict, inBackup(backup, markers, deletedIds), context, stores, events,
+                    began);
         } catch (Events.Abandoned e) {
             throw e;
         } catch (InvalidRun e) {
-            return RunResult.invalid(options, e.getMessage(), events, began);
+            return RunResult.invalid(options, e.getMessage(), stores, events, began);
         } catch (RuntimeException e) {
             // A lost lease can surface as whatever it interrupted.
             events.checkStillOurs();
-            return RunResult.invalid(options, "The run broke down: " + e, events, began);
+            return RunResult.invalid(options, "The run broke down: " + e, stores, events, began);
         } finally {
             // Whatever happened, leave no fault switched on. Only then give up the lease; if removing them fails,
             // the watchdog tries again.
             stack.unpause("indexer");
             toxiproxy.reset();
+            releaseQuietly(app);
             if (lease != null) {
                 lease.close();
             }
         }
     }
 
-    private List<Probe> probes(String broken) {
-        List<Probe> probes = List.of(
-                new PostgresProbe("postgres", settings.appDbUrl(), settings.dbUser(), settings.dbPassword()),
-                new PostgresProbe("guard-db", settings.guardDbUrl(), settings.dbUser(), settings.dbPassword()),
-                new RedisProbe(settings.redisHost(), settings.redisPort()),
-                new QdrantProbe(settings.qdrantUrl()),
-                new KafkaProbe(settings.kafka(), settings.guardDbUrl(), settings.dbUser(), settings.dbPassword(),
-                        settings.masterKey()));
-        if (broken == null) {
-            return probes;
+    /**
+     * While a machine is suspended its wall clock moves on and its monotonic clock does not. Cached answers expire
+     * meanwhile, and would be counted as data the deletions removed.
+     */
+    private static void requireNoSleep(long began, long beganOnTheClock) {
+        long slept = System.currentTimeMillis() - beganOnTheClock - (System.nanoTime() - began) / 1_000_000;
+        if (slept > 30_000) {
+            throw new InvalidRun("The machine was suspended for about " + slept / 1000 + " s during the run");
         }
-        // Deliberately blind, to show that a probe which finds nothing cannot produce a pass.
-        return probes.stream().map(probe -> probe.store().equals(broken) ? blind(probe.store()) : probe).toList();
     }
 
-    private static Probe blind(String store) {
-        return new Probe() {
-            @Override
-            public String store() {
-                return store;
-            }
-
-            @Override
-            public java.util.Map<Integer, Set<String>> read(Markers markers) {
-                return Probe.empty();
-            }
-        };
+    /** Lets go any deletion still held halfway. The app may not be there to ask, which is as good. */
+    private static void releaseQuietly(App app) {
+        try {
+            app.release();
+        } catch (RuntimeException e) {
+            // Its paused deletions went with it.
+        }
     }
 
-    private static List<RunContext.User> createUsers(App app, Markers markers, int count) {
+    static List<RunContext.User> createUsers(App app, Markers markers, int count) {
         var users = new RunContext.User[count];
         Parallel.forEach(IntStream.range(0, count).boxed().toList(), 16, index -> {
             String id = app.createUser(markers.plant(index, "name"), markers.plant(index, "email") + "@example.test",
                     markers.plant(index, "phone"));
-            app.createTicket(id, "report " + markers.plant(index, "subject"),
-                    "the printer is broken " + markers.plant(index, "body"));
+            app.createTicket(id, "report " + markers.plant(index, "subject"), "the printer is broken "
+                    + markers.plant(index, "body") + ", signed " + markers.plant(index, "name"));
             users[index] = new RunContext.User(index, id);
         });
         return List.of(users);
     }
 
-    private void awaitIndexed(int users) {
-        Await.until("every ticket to be indexed", Duration.ofSeconds(120), () -> Http
+    static void awaitIndexed(Settings settings, KafkaControl kafka, int users) {
+        // An offset is committed only once an event has reached every store.
+        Await.until("every ticket to be indexed", Duration.ofSeconds(240), () -> Http
                 .expect("POST", settings.qdrantUrl() + "/collections/tickets/points/count",
                         java.util.Map.of("exact", true))
                 .json().path("result").path("count").asLong() == users && kafka.lag() == 0);

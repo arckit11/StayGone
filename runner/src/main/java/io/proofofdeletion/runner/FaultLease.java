@@ -50,6 +50,7 @@ public class FaultLease implements AutoCloseable {
         lease.setProperty("hardDeadline", Long.toString(deadline.toEpochMilli()));
         lease.setProperty("composeFile", settings.composeFile().toString());
         lease.setProperty("toxiproxyUrl", settings.toxiproxyUrl());
+        lease.setProperty("appUrl", settings.appUrl());
         try {
             var next = home.file(FILE + ".next");
             try (var out = Files.newBufferedWriter(next, StandardOpenOption.CREATE,

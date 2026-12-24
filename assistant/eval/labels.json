@@ -1,0 +1,682 @@
+{
+ "lobsters": {
+  "comments": [
+   "comment",
+   "markeddown_comment"
+  ],
+  "hat_requests": [
+   "comment"
+  ],
+  "invitation_requests": [
+   "email",
+   "name",
+   "memo",
+   "ip_address"
+  ],
+  "invitations": [
+   "email",
+   "memo"
+  ],
+  "messages": [
+   "subject",
+   "body"
+  ],
+  "mod_mail_messages": [
+   "message"
+  ],
+  "mod_mails": [
+   "subject"
+  ],
+  "mod_notes": [
+   "note",
+   "markeddown_note"
+  ],
+  "moderations": [
+   "reason"
+  ],
+  "origins": [
+   "banned_reason"
+  ],
+  "stories": [
+   "title",
+   "description",
+   "markeddown_description"
+  ],
+  "story_texts": [
+   "title",
+   "description"
+  ],
+  "suggested_titles": [
+   "title"
+  ],
+  "usernames": [
+   "username"
+  ],
+  "users": [
+   "username",
+   "email",
+   "password_digest",
+   "password_reset_token",
+   "session_token",
+   "about",
+   "banned_reason",
+   "disabled_invite_reason",
+   "rss_token",
+   "mailing_list_token"
+  ]
+ },
+ "listmonk": {
+  "subscribers": [
+   "email",
+   "name",
+   "attribs"
+  ],
+  "campaigns": [
+   "from_email"
+  ],
+  "users": [
+   "username",
+   "password",
+   "email",
+   "name",
+   "avatar",
+   "twofa_key"
+  ],
+  "user_passkeys": [
+   "credential"
+  ],
+  "sessions": [
+   "data"
+  ]
+ },
+ "umami": {
+  "User": [
+   "username",
+   "password",
+   "logoUrl",
+   "displayName"
+  ],
+  "ApiKey": [
+   "keyHash"
+  ],
+  "Session": [
+   "browser",
+   "os",
+   "device",
+   "country",
+   "region",
+   "city",
+   "distinctId"
+  ],
+  "SessionLink": [
+   "distinctId"
+  ],
+  "SessionData": [
+   "stringValue",
+   "distinctId"
+  ],
+  "Annotation": [
+   "note"
+  ],
+  "SessionReplay": [
+   "events"
+  ],
+  "TwoFactorAuth": [
+   "secret"
+  ],
+  "TwoFactorBackupCode": [
+   "codeHash"
+  ],
+  "TwoFactorOtpUsed": [
+   "otp"
+  ],
+  "ErrorEvent": [
+   "browser",
+   "os",
+   "device"
+  ]
+ },
+ "documenso": {
+  "User": [
+   "name",
+   "email",
+   "password",
+   "signature",
+   "twoFactorSecret",
+   "twoFactorBackupCodes"
+  ],
+  "UserSecurityAuditLog": [
+   "userAgent",
+   "ipAddress"
+  ],
+  "PasswordResetToken": [
+   "token"
+  ],
+  "Passkey": [
+   "credentialId",
+   "credentialPublicKey"
+  ],
+  "AnonymousVerificationToken": [
+   "token"
+  ],
+  "VerificationToken": [
+   "identifier",
+   "token"
+  ],
+  "ApiToken": [
+   "token"
+  ],
+  "Account": [
+   "refresh_token",
+   "access_token",
+   "id_token",
+   "password"
+  ],
+  "Session": [
+   "sessionToken",
+   "ipAddress",
+   "userAgent"
+  ],
+  "Envelope": [
+   "formValues"
+  ],
+  "DocumentAuditLog": [
+   "data",
+   "name",
+   "email",
+   "userAgent",
+   "ipAddress"
+  ],
+  "DocumentData": [
+   "data",
+   "initialData"
+  ],
+  "DataContent": [
+   "data"
+  ],
+  "DocumentMeta": [
+   "subject",
+   "message",
+   "emailReplyTo"
+  ],
+  "Recipient": [
+   "email",
+   "name",
+   "token",
+   "rejectionReason"
+  ],
+  "Field": [
+   "customText"
+  ],
+  "Signature": [
+   "signatureImageAsBase64",
+   "typedSignature"
+  ],
+  "DocumentShareLink": [
+   "email"
+  ],
+  "OrganisationMemberInvite": [
+   "email",
+   "token"
+  ],
+  "OrganisationGlobalSettings": [
+   "emailReplyTo"
+  ],
+  "TeamGlobalSettings": [
+   "emailReplyTo"
+  ],
+  "TeamEmail": [
+   "name",
+   "email"
+  ],
+  "TeamEmailVerification": [
+   "name",
+   "email",
+   "token"
+  ],
+  "OrganisationEmail": [
+   "email",
+   "emailName"
+  ],
+  "EmailTransport": [
+   "fromName",
+   "fromAddress"
+  ],
+  "EmbedSignature": [
+   "signature"
+  ]
+ },
+ "plausible": {
+  "api_keys": [
+   "key_hash"
+  ],
+  "email_activation_codes": [
+   "code"
+  ],
+  "email_verification_codes": [
+   "code"
+  ],
+  "google_auth": [
+   "email",
+   "refresh_token",
+   "access_token"
+  ],
+  "invitations": [
+   "email"
+  ],
+  "monthly_reports": [
+   "recipients"
+  ],
+  "shield_rules_country": [
+   "added_by"
+  ],
+  "shield_rules_hostname": [
+   "added_by"
+  ],
+  "shield_rules_ip": [
+   "inet",
+   "added_by"
+  ],
+  "shield_rules_page": [
+   "added_by"
+  ],
+  "spike_notifications": [
+   "recipients"
+  ],
+  "totp_recovery_codes": [
+   "code_digest"
+  ],
+  "user_sessions": [
+   "token",
+   "device"
+  ],
+  "users": [
+   "email",
+   "name",
+   "password_hash",
+   "previous_email",
+   "totp_secret",
+   "totp_token",
+   "notes"
+  ],
+  "weekly_reports": [
+   "recipients"
+  ]
+ },
+ "chinook": {
+  "customer": [
+   "first_name",
+   "last_name",
+   "address",
+   "city",
+   "state",
+   "country",
+   "postal_code",
+   "phone",
+   "fax",
+   "email"
+  ],
+  "employee": [
+   "last_name",
+   "first_name",
+   "birth_date",
+   "address",
+   "city",
+   "state",
+   "country",
+   "postal_code",
+   "phone",
+   "fax",
+   "email"
+  ],
+  "invoice": [
+   "billing_address",
+   "billing_city",
+   "billing_state",
+   "billing_country",
+   "billing_postal_code"
+  ],
+  "track": [
+   "composer"
+  ]
+ },
+ "pagila": {
+  "customer": [
+   "first_name",
+   "last_name",
+   "email"
+  ],
+  "actor": [
+   "first_name",
+   "last_name"
+  ],
+  "address": [
+   "address",
+   "address2",
+   "district",
+   "postal_code",
+   "phone"
+  ],
+  "staff": [
+   "first_name",
+   "last_name",
+   "email",
+   "username",
+   "password",
+   "picture"
+  ]
+ },
+ "linkwarden": {
+  "Account": [
+   "refresh_token",
+   "access_token",
+   "id_token",
+   "password"
+  ],
+  "Session": [
+   "token",
+   "ipAddress",
+   "userAgent"
+  ],
+  "Verification": [
+   "identifier",
+   "value"
+  ],
+  "User": [
+   "name",
+   "username",
+   "email",
+   "unverifiedNewEmail",
+   "image",
+   "password"
+  ],
+  "VerificationToken": [
+   "identifier",
+   "token"
+  ],
+  "EmailVerificationCode": [
+   "identifier",
+   "code"
+  ],
+  "PasswordResetToken": [
+   "identifier",
+   "token"
+  ],
+  "AccessToken": [
+   "token"
+  ],
+  "Highlight": [
+   "comment"
+  ]
+ },
+ "chatwoot": {
+  "access_tokens": [
+   "token"
+  ],
+  "accounts": [
+   "support_email"
+  ],
+  "attachments": [
+   "coordinates_lat",
+   "coordinates_long"
+  ],
+  "audits": [
+   "username",
+   "audited_changes",
+   "remote_address",
+   "city",
+   "country",
+   "country_code"
+  ],
+  "calls": [
+   "transcript"
+  ],
+  "campaign_recipients": [
+   "message_content"
+  ],
+  "captain_message_reports": [
+   "description"
+  ],
+  "channel_email": [
+   "email",
+   "forward_to_email",
+   "imap_login",
+   "smtp_login"
+  ],
+  "channel_sms": [
+   "phone_number"
+  ],
+  "channel_twilio_sms": [
+   "phone_number"
+  ],
+  "channel_whatsapp": [
+   "phone_number"
+  ],
+  "contacts": [
+   "name",
+   "email",
+   "phone_number",
+   "additional_attributes",
+   "custom_attributes",
+   "middle_name",
+   "last_name",
+   "location",
+   "country_code",
+   "verified_attributes"
+  ],
+  "contact_inboxes": [
+   "pubsub_token"
+  ],
+  "conversations": [
+   "additional_attributes",
+   "custom_attributes"
+  ],
+  "copilot_messages": [
+   "message"
+  ],
+  "copilot_runs": [
+   "transcript"
+  ],
+  "copilot_threads": [
+   "title"
+  ],
+  "csat_survey_responses": [
+   "feedback_message",
+   "csat_review_notes"
+  ],
+  "inboxes": [
+   "email_address"
+  ],
+  "leaves": [
+   "reason"
+  ],
+  "messages": [
+   "content",
+   "processed_message_content",
+   "content_attributes"
+  ],
+  "notes": [
+   "content"
+  ],
+  "notification_subscriptions": [
+   "subscription_attributes"
+  ],
+  "user_sessions": [
+   "ip_address",
+   "user_agent",
+   "browser_name",
+   "browser_version",
+   "device_name",
+   "platform_name",
+   "platform_version",
+   "city",
+   "country",
+   "country_code"
+  ],
+  "users": [
+   "uid",
+   "encrypted_password",
+   "reset_password_token",
+   "current_sign_in_ip",
+   "last_sign_in_ip",
+   "confirmation_token",
+   "unconfirmed_email",
+   "name",
+   "display_name",
+   "email",
+   "tokens",
+   "pubsub_token",
+   "custom_attributes",
+   "message_signature",
+   "otp_secret",
+   "otp_backup_codes"
+  ]
+ },
+ "mastodon": {
+  "account_aliases": [
+   "acct",
+   "uri"
+  ],
+  "account_migrations": [
+   "acct"
+  ],
+  "account_moderation_notes": [
+   "content"
+  ],
+  "account_notes": [
+   "comment"
+  ],
+  "account_warnings": [
+   "text"
+  ],
+  "accounts": [
+   "also_known_as",
+   "avatar_description",
+   "avatar_file_name",
+   "avatar_remote_url",
+   "header_description",
+   "header_file_name",
+   "header_remote_url",
+   "display_name",
+   "fields",
+   "note",
+   "uri",
+   "url",
+   "username"
+  ],
+  "admin_action_logs": [
+   "human_identifier",
+   "recorded_changes"
+  ],
+  "appeals": [
+   "text"
+  ],
+  "bulk_import_rows": [
+   "data"
+  ],
+  "canonical_email_blocks": [
+   "canonical_email_hash"
+  ],
+  "domain_blocks": [
+   "private_comment",
+   "public_comment"
+  ],
+  "email_subscriptions": [
+   "email",
+   "confirmation_token"
+  ],
+  "fasp_debug_callbacks": [
+   "ip"
+  ],
+  "fasp_providers": [
+   "contact_email",
+   "fediverse_account"
+  ],
+  "identities": [
+   "uid"
+  ],
+  "instance_moderation_notes": [
+   "content"
+  ],
+  "invites": [
+   "comment"
+  ],
+  "ip_blocks": [
+   "ip",
+   "comment"
+  ],
+  "keypairs": [
+   "private_key"
+  ],
+  "login_activities": [
+   "ip",
+   "user_agent"
+  ],
+  "media_attachments": [
+   "description"
+  ],
+  "oauth_access_grants": [
+   "token"
+  ],
+  "oauth_access_tokens": [
+   "token",
+   "refresh_token",
+   "last_used_ip"
+  ],
+  "polls": [
+   "options"
+  ],
+  "preview_cards": [
+   "author_name",
+   "author_url"
+  ],
+  "report_notes": [
+   "content"
+  ],
+  "reports": [
+   "comment"
+  ],
+  "scheduled_statuses": [
+   "params"
+  ],
+  "session_activations": [
+   "ip",
+   "session_id",
+   "user_agent"
+  ],
+  "status_edits": [
+   "text",
+   "spoiler_text",
+   "media_descriptions",
+   "poll_options"
+  ],
+  "statuses": [
+   "text",
+   "spoiler_text"
+  ],
+  "user_invite_requests": [
+   "text"
+  ],
+  "users": [
+   "confirmation_token",
+   "email",
+   "encrypted_password",
+   "otp_backup_codes",
+   "otp_secret",
+   "reset_password_token",
+   "sign_in_token",
+   "sign_up_ip",
+   "unconfirmed_email",
+   "webauthn_id"
+  ],
+  "web_push_subscriptions": [
+   "endpoint",
+   "key_auth",
+   "key_p256dh"
+  ],
+  "webauthn_credentials": [
+   "external_id",
+   "public_key"
+  ]
+ }
+}

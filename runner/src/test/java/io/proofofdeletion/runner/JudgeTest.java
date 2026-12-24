@@ -98,6 +98,39 @@ class JudgeTest {
         assertThat(Judge.missingAtBaseline(BEFORE, List.of("qdrant", "kafka"), Set.of(0, 1))).isEmpty();
     }
 
+    @Test
+    void dataRemovedAfterAHoldWasAcceptedBreaksRuleFour() {
+        var atHold = snapshot("qdrant:0,1", "kafka:0,1", "redis:0");
+
+        var verdict = Judge.judge(DELETED, OTHERS, BEFORE, List.of(seen("HELD", "qdrant:1", "kafka:0,1")),
+                Map.of(0, atHold));
+
+        assertThat(broken(verdict)).containsExactly("HOLDS_RESPECTED/qdrant");
+        assertThat(verdict.heldAndLost()).containsExactly(0);
+    }
+
+    @Test
+    void dataKeptUnderAHoldIsNeitherLeftBehindNorLeftInTheLog() {
+        var atHold = snapshot("qdrant:0,1", "kafka:0,1", "redis:0");
+
+        var verdict = Judge.judge(DELETED, OTHERS, BEFORE, List.of(seen("HELD", "qdrant:0,1", "kafka:0,1")),
+                Map.of(0, atHold));
+
+        assertThat(verdict.findings()).isEmpty();
+        assertThat(verdict.leftBehind()).isEmpty();
+        assertThat(verdict.keptInLog()).isEmpty();
+    }
+
+    @Test
+    void aCopyAddedForAnotherUserIsNotDamage() {
+        var end = new Snapshot(Map.of("qdrant", Map.of(1, Set.of("record of 1", "a second copy")),
+                "kafka", Map.of(1, Set.of("record of 1"))));
+
+        var verdict = judge(new Observation("test", Map.of(0, "COMPLETE"), end));
+
+        assertThat(verdict.findings()).isEmpty();
+    }
+
     private static Judge.Verdict judge(Observation... observations) {
         return Judge.judge(DELETED, OTHERS, BEFORE, List.of(observations));
     }

@@ -22,7 +22,8 @@ public final class Report {
         }
         for (var rule : Judge.Rule.values()) {
             var broken = result.findings().stream().filter(finding -> finding.rule() == rule).toList();
-            String verdict = rule == Judge.Rule.HOLDS_RESPECTED ? "not tested" : broken.isEmpty() ? "held" : "BROKEN";
+            String verdict = rule == Judge.Rule.HOLDS_RESPECTED && result.held() == 0 ? "not tested"
+                    : broken.isEmpty() ? "held" : "BROKEN";
             String where = broken.stream()
                     .map(finding -> (finding.store().equals("-") ? "" : finding.store() + ": ")
                             + finding.users().size() + " users")
@@ -32,8 +33,11 @@ public final class Report {
         text.append("  came back to a live store     %d%n".formatted(result.cameBack()));
         text.append("  left behind, never complete   %d%n".formatted(result.leftBehind()));
         text.append("  still readable in Kafka       %d%n".formatted(result.keptInLog()));
-        text.append("  kept in the database backup   %d   (not restored in this release)%n"
-                .formatted(result.keptInBackup()));
+        text.append("  kept in the database backup   %d%n".formatted(result.keptInBackup()));
+        if (result.held() > 0) {
+            text.append("  under legal hold              %d   (%d lost data after the hold)%n"
+                    .formatted(result.held(), result.heldAndLost()));
+        }
         text.append("  median time to complete       %s%n".formatted(result.medianSecondsToComplete() < 0
                 ? "none completed" : "%.1fs".formatted(result.medianSecondsToComplete())));
         return text.append("  run took %.0fs%n".formatted(result.seconds())).toString();
@@ -68,7 +72,9 @@ public final class Report {
         if (invalid > 0) {
             text.append("%d invalid runs are not counted.%n".formatted(invalid));
         }
-        return text.append("Covers: PostgreSQL, Redis, Qdrant and Kafka, with the faults above, "
+        var stores = results.stream().flatMap(result -> result.stores().stream()).distinct()
+                .collect(Collectors.joining(", "));
+        return text.append("Covers these stores: " + stores + ", with the faults above, "
                 + "observed during the run and 3s after it. It proves nothing about other stores, faults or later "
                 + "times.\n").toString();
     }

@@ -43,3 +43,8 @@ pod:
   resweep-interval: 60s
   resweep-window: 10m
   cache-ttl: 1h
+  stores: ${STORES:}
+  mongo-url: ${MONGO_URL:mongodb://localhost:46017/?directConnection=true}
+  elasticsearch-url: ${ELASTICSEARCH_URL:http://localhost:46920}
+  s3-url: ${S3_URL:http://localhost:46900}
+  chroma-url: ${CHROMA_URL:http://localhost:46800}

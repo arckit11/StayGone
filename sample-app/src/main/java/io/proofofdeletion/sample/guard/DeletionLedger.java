@@ -48,6 +48,10 @@ public class DeletionLedger {
                 });
     }
 
+    public List<UUID> everyone() {
+        return database.jdbc().sql("SELECT subject_id FROM deletion_ledger").query(UUID.class).list();
+    }
+
     public List<UUID> erasedWithin(Duration window) {
         return database.jdbc().sql("""
                         SELECT subject_id FROM deletion_ledger WHERE erased_at > now() - make_interval(secs => ?)

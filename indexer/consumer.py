@@ -1,24 +1,21 @@
-"""Reads ticket events and writes their embeddings. An offset is committed only after the event is fully dealt
-with, so a crash causes a retry."""
+"""Reads ticket events and hands them to the pipeline. An offset is committed only after the event is fully dealt
+with, so a crash causes a retry. An event that keeps failing is put aside in a dead-letter table."""
 import json
 import logging
 import threading
 
 from confluent_kafka import Consumer, KafkaError, TopicPartition
 
-from embed import embed
-
 log = logging.getLogger("indexer")
+
+ATTEMPTS = 3
 
 
 class Indexer(threading.Thread):
-    def __init__(self, bootstrap, vectors, guard, guarded: bool, disabled: set[str]):
+    def __init__(self, bootstrap, pipeline, dead_letters):
         super().__init__(name="consumer", daemon=True)
-        self._vectors = vectors
-        self._guard = guard
-        self._guarded = guarded
-        self._filter = guarded and "ledger-filter" not in disabled
-        self._check_after_write = guarded and "write-then-check" not in disabled
+        self._pipeline = pipeline
+        self._dead_letters = dead_letters
         self._stopping = threading.Event()
         self._consumer = Consumer({
             "bootstrap.servers": bootstrap,
@@ -46,10 +43,18 @@ class Indexer(threading.Thread):
                         log.warning("Kafka: %s", message.error())
                     continue
                 try:
-                    self._handle(json.loads(message.value()))
+                    event = json.loads(message.value())
+                    try:
+                        self._pipeline.handle(event)
+                    except Exception as error:
+                        if failures + 1 < ATTEMPTS:
+                            raise
+                        log.warning("Event at %s:%s failed %d times, setting it aside: %s",
+                                    message.partition(), message.offset(), ATTEMPTS, error)
+                        self._dead_letters.add(event["userId"], message.value().decode(), str(error))
                     self._consumer.commit(message=message, asynchronous=False)
                     failures = 0
-                except Exception as error:  # an outage is not a bad message: try the same one again
+                except Exception as error:  # could not handle it, nor set it aside: try the same one again
                     failures += 1
                     log.warning("Event at %s:%s failed, will retry: %s", message.partition(), message.offset(), error)
                     self._rewind(message)
@@ -62,22 +67,3 @@ class Indexer(threading.Thread):
             self._consumer.seek(TopicPartition(message.topic(), message.partition(), message.offset()))
         except Exception as error:  # the partition was taken away; its new owner starts from the last commit
             log.warning("Could not rewind: %s", error)
-
-    def _handle(self, event):
-        user_id = event["userId"]
-        if self._filter and self._guard.is_erased(user_id):
-            self._vectors.delete_user(user_id)  # an earlier attempt may have written before it crashed
-            return
-        if "sealed" in event:
-            content = self._guard.open(user_id, event["sealed"])
-            if content is None:
-                self._vectors.delete_user(user_id)
-                return
-            data = json.loads(content)
-        else:
-            data = event["data"]
-        text = data["subject"] + "\n" + data["body"]
-        self._vectors.upsert(event["ticketId"], user_id, text, embed(text))
-        # Write, then check: the deletion can land between a check and the write that follows it.
-        if self._check_after_write and self._guard.is_erased(user_id):
-            self._vectors.delete_user(user_id)

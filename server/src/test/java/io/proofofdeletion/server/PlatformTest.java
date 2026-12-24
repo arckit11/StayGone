@@ -99,7 +99,7 @@ class PlatformTest {
         try (var single = appRole()) {
             var jdbc = JdbcClient.create(single.source);
             for (String table : List.of("workspace", "member", "app", "environment", "runner", "run", "run_event",
-                    "finding", "audit_log")) {
+                    "finding", "audit_log", "data_map")) {
                 assertThat(count(jdbc, table)).as(table + " with no workspace set").isZero();
             }
             jdbc.sql("SELECT set_config('pod.workspace', ?, false)").param(bob.workspace).query(String.class).single();
@@ -229,6 +229,42 @@ class PlatformTest {
         assertThat(finished.path("findings").size()).isEqualTo(1);
         // The live stream of a finished run replays its history and then ends.
         assertThat(ann.get(ann.base() + "/runs/" + run + "/stream").body()).contains("INTERRUPTED", "event:end");
+    }
+
+    /** A runner suggests; a person decides; a later suggestion does not undo the decision. */
+    @Test
+    void theDataMapIsSuggestedByARunnerAndDecidedByAPerson() throws Exception {
+        var ann = signUp("Ann's");
+        var bob = signUp("Bob's");
+        var reader = signUp("Reader's");
+        String environment = ann.testEnvironment("support");
+        ann.post(ann.base() + "/members", Map.of("email", reader.email, "role", "AUDITOR"));
+        var runner = new Runner(ann.post(ann.base() + "/environments/" + environment + "/runners",
+                Map.of("name", "r1")).json().path("registrationToken").asString());
+        var email = Map.of("store", "postgres", "table", "users", "field", "email", "category", "email",
+                "source", "rules", "score", 1.0);
+        var name = Map.of("store", "postgres", "table", "users", "field", "name", "category", "name",
+                "source", "rules", "score", 1.0);
+        String map = ann.base() + "/environments/" + environment + "/data-map";
+
+        assertThat(runner.call("/api/runner/data-map", Map.of("fields", List.of(email, name))).status())
+                .isEqualTo(200);
+
+        assertThat(ann.get(map).json().size()).isEqualTo(2);
+        var decision = Map.of("store", "postgres", "type", "users", "field", "email", "status", "confirmed");
+        assertThat(reader.get(map).status()).isEqualTo(200);
+        assertThat(reader.post(map, decision).status()).as("auditors only read").isEqualTo(403);
+        assertThat(bob.get(map).status()).isEqualTo(404);
+        assertThat(bob.get(bob.base() + "/environments/" + environment + "/data-map").json().size()).isZero();
+        assertThat(bob.post(bob.base() + "/environments/" + environment + "/data-map", decision).status())
+                .isEqualTo(404);
+        assertThat(ann.post(map, decision).status()).isEqualTo(204);
+
+        // Sent again without the name: the unconfirmed suggestion goes, the confirmed field stays as decided.
+        assertThat(runner.call("/api/runner/data-map", Map.of("fields", List.of(email))).status()).isEqualTo(200);
+        var after = ann.get(map).json();
+        assertThat(after.size()).isEqualTo(1);
+        assertThat(after.get(0).path("status").asString()).isEqualTo("confirmed");
     }
 
     private record Response(int status, String body) {

@@ -19,6 +19,9 @@ public final class Judge {
      */
     public static final Set<String> RETAINING = Set.of("kafka");
 
+    /** Stores a legal hold does not cover: a cache, and a log that keeps everything until retention ends. */
+    public static final Set<String> EXEMPT_FROM_HOLDS = Set.of("redis", "kafka");
+
     public enum Rule {
         COMPLETE_MEANS_GONE(1, "Complete means gone"),
         GONE_STAYS_GONE(2, "Gone stays gone"),
@@ -50,9 +53,10 @@ public final class Judge {
      * @param leftBehind  users still in a live store at the end, whose deletion the app never called complete
      * @param keptInLog   users still readable in Kafka at the end
      * @param unfinished  users whose deletion reached no final state
+     * @param heldAndLost users under a legal hold who lost data after the hold was accepted
      */
     public record Verdict(List<Finding> findings, Set<Integer> cameBack, Set<Integer> leftBehind,
-                          Set<Integer> keptInLog, Set<Integer> unfinished) {
+                          Set<Integer> keptInLog, Set<Integer> unfinished, Set<Integer> heldAndLost) {
     }
 
     private Judge() {
@@ -60,6 +64,15 @@ public final class Judge {
 
     public static Verdict judge(Set<Integer> deleted, Set<Integer> others, Snapshot baseline,
                                 List<Observation> observations) {
+        return judge(deleted, others, baseline, observations, Map.of());
+    }
+
+    /**
+     * @param held for each user put under a legal hold during the run, what the stores held at the moment the hold
+     *             was accepted
+     */
+    public static Verdict judge(Set<Integer> deleted, Set<Integer> others, Snapshot baseline,
+                                List<Observation> observations, Map<Integer, Snapshot> held) {
         if (observations.isEmpty()) {
             throw new IllegalArgumentException("Nothing was observed");
         }
@@ -89,9 +102,21 @@ public final class Judge {
         }
 
         var end = observations.getLast();
+        var heldAndLost = new TreeSet<Integer>();
+        new TreeMap<>(held).forEach((user, atHold) -> {
+            for (String store : atHold.stores().keySet()) {
+                if (EXEMPT_FROM_HOLDS.contains(store)
+                        || end.snapshot().records(store, user).containsAll(atHold.records(store, user))) {
+                    continue;
+                }
+                add(broken, Rule.HOLDS_RESPECTED, store, user, location(atHold, store, user), end.when());
+                heldAndLost.add(user);
+            }
+        });
         for (int user : others) {
             for (String store : baseline.stores().keySet()) {
-                if (!baseline.records(store, user).equals(end.snapshot().records(store, user))) {
+                // Copies may be added, as a model migration does. Nothing may be lost or altered.
+                if (!end.snapshot().records(store, user).containsAll(baseline.records(store, user))) {
                     add(broken, Rule.NOBODY_ELSE_TOUCHED, store, user, location(end.snapshot(), store, user),
                             end.when());
                 }
@@ -112,13 +137,15 @@ public final class Judge {
                     continue;
                 }
                 if (RETAINING.contains(store)) {
-                    keptInLog.add(user);
-                } else if (!firstComplete.containsKey(user)) {
+                    if (!held.containsKey(user)) {
+                        keptInLog.add(user);
+                    }
+                } else if (!firstComplete.containsKey(user) && !held.containsKey(user)) {
                     leftBehind.add(user);
                 }
             }
         }
-        return new Verdict(List.copyOf(broken.values()), cameBack, leftBehind, keptInLog, unfinished);
+        return new Verdict(List.copyOf(broken.values()), cameBack, leftBehind, keptInLog, unfinished, heldAndLost);
     }
 
     /** Every user must be found by every probe before anything is deleted, or a later "gone" would mean nothing. */

@@ -1,6 +1,7 @@
 package io.proofofdeletion.sample.testing;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import io.proofofdeletion.sample.deletion.DeletionSteps;
@@ -30,6 +31,25 @@ class TestHooksController {
     @GetMapping("/steps")
     List<String> steps() {
         return steps.names();
+    }
+
+    record Pause(Set<UUID> userIds) {
+    }
+
+    /** Stops these users' deletions once their first data has gone, until released. */
+    @PostMapping("/pause-halfway")
+    void pauseHalfway(@RequestBody Pause request) {
+        failpoints.pauseHalfway(request.userIds());
+    }
+
+    @GetMapping("/paused")
+    Set<UUID> paused() {
+        return failpoints.paused();
+    }
+
+    @PostMapping("/release")
+    void release() {
+        failpoints.release();
     }
 
     @PostMapping("/crash-after")

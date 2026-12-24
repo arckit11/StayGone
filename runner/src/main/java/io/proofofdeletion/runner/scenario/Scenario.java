@@ -19,6 +19,7 @@ public interface Scenario {
 
     static List<Scenario> all() {
         return List.of(new DelayedEvent(), new ConsumerReplay(), new SlowReader(), new KilledEngine(),
-                new LostReply(), new UnreachableStore());
+                new LostReply(), new UnreachableStore(), new DeadLetterRetry(), new BackupRestore(),
+                new ModelMigration(), new MidwayHold());
     }
 }

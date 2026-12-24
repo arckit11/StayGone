@@ -14,7 +14,10 @@ import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Cached answers: one Redis hash per user, one field per question. */
+/**
+ * Cached answers. A user's own searches are one Redis hash per user. Answers to support-desk searches, which span
+ * users, are one shared hash, so finding one user's data in them again needs a record of who went into each.
+ */
 @Component
 public class AnswerCache {
 
@@ -44,6 +47,28 @@ public class AnswerCache {
 
     public boolean holds(UUID userId) {
         return redis.hasKey(key(userId));
+    }
+
+    private static final String SHARED = "answers:shared";
+
+    public Optional<List<String>> getShared(String question) {
+        return Optional.ofNullable((String) redis.opsForHash().get(SHARED, field(question)))
+                .map(value -> json.readValue(value, new TypeReference<List<String>>() { }));
+    }
+
+    /** @return the name the answer is stored under */
+    public String putShared(String question, List<String> answer) {
+        redis.opsForHash().put(SHARED, field(question), json.writeValueAsString(answer));
+        redis.expire(SHARED, properties.cacheTtl());
+        return field(question);
+    }
+
+    public void deleteShared(String name) {
+        redis.opsForHash().delete(SHARED, name);
+    }
+
+    public boolean holdsShared(String name) {
+        return redis.opsForHash().hasKey(SHARED, name);
     }
 
     private static String key(UUID userId) {

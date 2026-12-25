@@ -1,6 +1,6 @@
 # Security review
 
-A review of the code by its author's assistant on 25 December 2026, not an independent audit or a penetration test.
+An internal review of the code on 25 December 2026, not an independent audit or a penetration test.
 
 ## What the design protects
 

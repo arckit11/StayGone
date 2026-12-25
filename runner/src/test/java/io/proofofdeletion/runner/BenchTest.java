@@ -43,6 +43,7 @@ class BenchTest {
         String report = Files.readString(out.resolve("benchmark.md"));
         // Two valid attempts are not made of one invalid run: it stays counted as invalid, twice.
         assertThat(report).contains("| 2 | normal | 1 | 2 |").contains("How long a returned copy stayed readable");
+        assertThat(report).contains("Unfinished: 7 of 8");
 
         assertThat(Bench.execute(out.resolve("later"), plan, Duration.ZERO, first)).isFalse();
         assertThat(Files.readString(out.resolve("later/benchmark.md"))).contains("Unfinished: 0 of 8");

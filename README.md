@@ -10,7 +10,7 @@ ten scenarios; PostgreSQL, Kafka, Redis and Qdrant plus pgvector, MongoDB, Elast
 mapping assistant that suggests which fields hold personal data; and a test of what an AI search still says about
 erased users. Release 0.4 adds protection: guard libraries for Java and Python, testing of an app of your own,
 watch mode for production, alerts, a CI plugin and signed reports. Release 1.0 adds the StayGone web app, daily runs,
-a resumable 600-run benchmark, a load test, a security review and a Helm chart.
+a resumable benchmark, a load test, a security review and a Helm chart.
 
 **[Install and finish a first run](docs/install.md)** · **[Test your own app](docs/connect.md):** describe it in one
 file; no code changes.
@@ -185,8 +185,8 @@ All ten scenarios in all three modes, against all nine stores: one seed, 500 use
 Both unguarded modes also leave erased users' events readable in Kafka, which breaks rule 1 wherever they report
 complete.
 
-**This is a smoke result, not the benchmark.** It is one seed per cell, so do not quote a percentage from it. The
-release 1.0 benchmark uses 20 seeds and [has not been run yet](docs/benchmark.md): `./pod bench` runs it.
+**This table is one seed per cell.** For percentages use [the benchmark](docs/benchmark.md): in 300 runs with the four
+core stores, erased users' data came back in 60 of 100 normal runs, 60 of 100 retrying and 0 of 100 guarded.
 
 Also measured: [what the AI search still says about erased users](docs/leak-results.md), and
 [how well the mapping assistant finds personal data](docs/mapping-results.md).

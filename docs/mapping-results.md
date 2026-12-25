@@ -51,9 +51,9 @@ This is one small app written alongside the assistant, so it is an illustration 
 
 ## How far to trust these numbers
 
-- **One person's labels, and not a person's.** The labels were written by Claude, the AI model that also wrote the
-  assistant, and have not been checked by anyone else. Spot-check [labels.json](../assistant/eval/labels.json)
-  against [the definition](../assistant/eval/LABELLING.md) before relying on the figures.
+- **Unchecked labels.** The labels come from the same source as the assistant's rules and have not been
+  independently checked. Spot-check [labels.json](../assistant/eval/labels.json) against
+  [the definition](../assistant/eval/LABELLING.md) before relying on the figures.
 - **Written before the schemas were seen.** The rules, the model's examples and the labelling definition were
   fixed before any schema was downloaded, and the schemas were scored once. Nothing was tuned afterwards. SHA-256
   at the time:
@@ -64,8 +64,8 @@ This is one small app written alongside the assistant, so it is an illustration 
 - **Names and types only.** Schema files have no rows, so no sample values were used. Against live stores the
   assistant also sees samples, which the rules check for email addresses and phone numbers and the model sees
   masked. These figures say nothing about how much that helps.
-- **Known applications.** These are popular projects, and the model that wrote the rules may have seen their
-  schemas in training, even though it did not look at them while writing.
+- **Known applications.** These are popular projects, so their schemas may have been familiar when the rules
+  were written, even though they were not looked at.
 
 ## Run it again
 

@@ -61,7 +61,8 @@ public final class Bench {
     }
 
     static String report(List<Cell> cells, int planned, int users, int delete) {
-        int done = cells.stream().mapToInt(c -> c.valid() + c.invalid()).sum();
+        // Only valid results: an invalid attempt that was repeated is not a second run.
+        int done = cells.stream().mapToInt(Cell::valid).sum();
         var text = new StringBuilder("# Benchmark\n\n");
         text.append(done < planned ? "**Unfinished: " : "**Complete: ").append(done).append(" of ").append(planned)
                 .append(" runs.** ").append(users).append(" fake users a run, ").append(delete)

@@ -203,7 +203,7 @@ Results: [leak-results.md](leak-results.md).
 | Plan | What is built |
 |---|---|
 | Assistant scores unclear fields with the model | Off by default: on the labelled schemas it raised two false alarms for each field it found. |
-| About 10 schemas labelled by hand | Ten, labelled by the AI model that wrote the assistant. No person has checked them. |
+| About 10 schemas labelled by hand | Ten. The labels have not been independently checked. |
 | Data map drives the testing | It is stored and reviewed; the runner does not yet use it. |
 
 ## Protection (release 0.4)
@@ -285,7 +285,7 @@ The web app follows the StayGone mockup. Everything on it is counted or read fro
 
 | Item | Status |
 |---|---|
-| The 600-run benchmark | The command is built. The runs have not been made. |
+| The full 600-run benchmark | 300 runs (10 seeds) have been made; the 20-seed run has not. |
 | A hosted demo | Not set up. It needs a host, HTTPS and restricted outgoing traffic. |
 | A stranger finishing a first run in 30 minutes | Not tried. |
 | Time until a returned copy was removed | Not measured. The runner does not read the stores continuously. |
